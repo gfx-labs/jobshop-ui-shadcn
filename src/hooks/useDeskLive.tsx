@@ -26,6 +26,7 @@ export interface DeskLiveValue {
   writable: boolean;
   projectLimited: boolean;
   chatPool: string;
+  chatPools: string[];
   chats: ChatSession[];
   attention: AttentionItem[];
   runs: RunResult[];
@@ -41,6 +42,7 @@ const DeskLiveContext = createContext<DeskLiveValue | null>(null);
 export function DeskLiveProvider({ children }: { children: ReactNode }) {
   const [whoami, setWhoami] = useState<DeskWhoami | null>(null);
   const [chatPool, setChatPool] = useState("");
+  const [chatPools, setChatPools] = useState<string[]>([]);
   const [chats, setChats] = useState<ChatSession[]>([]);
   const [attention, setAttention] = useState<AttentionItem[]>([]);
   const [runs, setRuns] = useState<RunResult[]>([]);
@@ -57,9 +59,17 @@ export function DeskLiveProvider({ children }: { children: ReactNode }) {
         deskClient.attention(),
         deskClient.overview(),
       ]);
-      if (who.status === "fulfilled") setWhoami(who.value);
+      if (who.status === "fulfilled") {
+        setWhoami(who.value);
+        if (who.value.chat_pools?.length) setChatPools(who.value.chat_pools);
+      }
       if (chatRes.status === "fulfilled") {
         setChatPool(chatRes.value.pool || "");
+        if (chatRes.value.pools?.length) {
+          setChatPools(chatRes.value.pools);
+        } else if (chatRes.value.pool) {
+          setChatPools((prev) => (prev.length ? prev : [chatRes.value.pool]));
+        }
         setChats(chatRes.value.sessions || []);
       }
       if (attnRes.status === "fulfilled") {
@@ -89,6 +99,11 @@ export function DeskLiveProvider({ children }: { children: ReactNode }) {
         if (ev.kind === "chats") {
           const data = ev.data as ChatListResponse;
           setChatPool(data.pool || "");
+          if (data.pools?.length) {
+            setChatPools(data.pools);
+          } else if (data.pool) {
+            setChatPools((prev) => (prev.length ? prev : [data.pool]));
+          }
           setChats(data.sessions || []);
         } else if (ev.kind === "attention") {
           const data = ev.data as AttentionResult;
@@ -124,6 +139,7 @@ export function DeskLiveProvider({ children }: { children: ReactNode }) {
       writable: canWrite(whoami),
       projectLimited: isProjectLimited(whoami),
       chatPool,
+      chatPools,
       chats,
       attention,
       runs,
@@ -133,7 +149,19 @@ export function DeskLiveProvider({ children }: { children: ReactNode }) {
       loading,
       refresh,
     }),
-    [whoami, chatPool, chats, attention, runs, runsTruncated, connection, error, loading, refresh],
+    [
+      whoami,
+      chatPool,
+      chatPools,
+      chats,
+      attention,
+      runs,
+      runsTruncated,
+      connection,
+      error,
+      loading,
+      refresh,
+    ],
   );
 
   return <DeskLiveContext.Provider value={value}>{children}</DeskLiveContext.Provider>;

@@ -36,6 +36,7 @@ export interface DeskWhoami {
   role?: "viewer" | "operator" | "admin" | string;
   projects?: string[];
   tags?: string[];
+  chat_pools?: string[];
 }
 
 export interface ChatSession {
@@ -48,6 +49,7 @@ export interface ChatSession {
   named?: boolean;
   room?: boolean;
   reply_mode?: "always" | "mention" | string;
+  prompt?: string;
   parent_session?: string;
   root_seq?: number;
   root_message?: string;
@@ -57,6 +59,7 @@ export interface ChatSession {
 
 export interface ChatListResponse {
   pool: string;
+  pools?: string[];
   sessions: ChatSession[];
 }
 

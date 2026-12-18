@@ -343,7 +343,12 @@ function TranscriptRowItem({
                     )}
                   </div>
                 )}
-                {msg.text && <p className="whitespace-pre-wrap break-words">{msg.text}</p>}
+                {msg.text &&
+                  (isNote ? (
+                    <Markdown content={msg.text} onJobshopLink={onJobshopLink} />
+                  ) : (
+                    <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                  ))}
               </div>
               <ThreadRowBar
                 anchored={anchoredThreads}

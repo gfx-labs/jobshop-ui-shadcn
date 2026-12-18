@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   Copy,
+  FileText,
   GitBranch,
   Hash,
   Menu,
@@ -65,13 +66,14 @@ export function ChatWorkspace({
   onWatchSession,
   onOpenMobileSidebar,
 }: ChatWorkspaceProps) {
-  const { whoami, writable, chatPool, chats, attention, runs, refresh } = useDeskLive();
+  const { whoami, writable, chatPool, chatPools, chats, attention, runs, refresh } = useDeskLive();
 
   const sessionId = activeChat?.id ?? watchedSessionId;
   const { frames, connection, error: streamError, prepend } = useSessionFrames(sessionId);
 
   const [text, setText] = useState("");
   const [newChatName, setNewChatName] = useState("");
+  const [newChatPool, setNewChatPool] = useState("");
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -82,10 +84,13 @@ export function ChatWorkspace({
 
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
+  const [promptOpen, setPromptOpen] = useState(false);
+  const [promptValue, setPromptValue] = useState("");
   const [forkAnchor, setForkAnchor] = useState<ThreadAnchor | null>(null);
   const [forkTitle, setForkTitle] = useState("");
   const [forkText, setForkText] = useState("");
   const [managing, setManaging] = useState(false);
+  const selectedNewPool = newChatPool || chatPool || chatPools[0] || "";
 
   const childThreads = useMemo(
     () =>
@@ -153,6 +158,7 @@ export function ChatWorkspace({
         const info = await deskClient.manageChat({
           action: "new",
           name: newChatName.trim() || undefined,
+          pool: selectedNewPool || undefined,
           text: trimmed,
           refs: currentRefs.length > 0 ? currentRefs : undefined,
           attachments: encoded,
@@ -161,6 +167,7 @@ export function ChatWorkspace({
         const created: ChatSession = {
           id: info.id,
           key: fields?.key || `desk:${info.id}`,
+          pool: info.ticket?.pool || selectedNewPool || undefined,
           title: info.display_name || info.ticket?.title || newChatName.trim() || info.id,
           alive: info.alive,
           state: info.busy ? "working" : "idle",
@@ -316,6 +323,24 @@ export function ChatWorkspace({
     }
   }
 
+  async function handleSaveRoomPrompt() {
+    if (!activeChat?.room) return;
+    setManaging(true);
+    try {
+      await deskClient.manageChat({
+        action: "prompt",
+        id: activeChat.id,
+        prompt: promptValue.trim(),
+      });
+      setPromptOpen(false);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setManaging(false);
+    }
+  }
+
   function handleJobshopLink(kind: "ticket" | "session", id: string) {
     if (kind === "session") onWatchSession(id);
     else onInspectTicket(id);
@@ -337,11 +362,24 @@ export function ChatWorkspace({
               <Menu className="size-4" />
             </Button>
             <span className="text-sm font-medium">New chat</span>
-            {chatPool && (
+            {chatPools.length > 1 ? (
+              <select
+                aria-label="Chat pool"
+                value={selectedNewPool}
+                onChange={(e) => setNewChatPool(e.target.value)}
+                className="h-6 rounded-md border border-border bg-transparent px-2 font-mono text-[11px] text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                {chatPools.map((pool) => (
+                  <option key={pool} value={pool}>
+                    {pool}
+                  </option>
+                ))}
+              </select>
+            ) : selectedNewPool ? (
               <Badge variant="outline" className="font-mono text-[11px] text-muted-foreground">
-                {chatPool}
+                {selectedNewPool}
               </Badge>
-            )}
+            ) : null}
           </div>
         </header>
 
@@ -526,6 +564,14 @@ export function ChatWorkspace({
             <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
           )}
           <h2 className="truncate text-sm font-semibold tracking-tight">{title}</h2>
+          {activeChat?.pool && (
+            <Badge
+              variant="outline"
+              className="hidden font-mono text-[10px] text-muted-foreground sm:inline-flex"
+            >
+              {activeChat.pool}
+            </Badge>
+          )}
           <Badge variant={stateBadgeVariant} className="gap-1 text-[11px]">
             {activity === "working" && (
               <span className="size-1.5 animate-pulse rounded-full bg-current" />
@@ -533,27 +579,44 @@ export function ChatWorkspace({
             {isReadOnlyWatch ? "session" : activity}
           </Badge>
           {activeChat?.room && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={!writable || managing}
-              onClick={() => void handleToggleReplyMode()}
-              className="hidden h-5.5 gap-1 px-2 text-[11px] sm:inline-flex"
-              title="Toggle room agent reply mode (Always vs @Mention only)"
-            >
-              {activeChat.reply_mode === "mention" ? (
-                <>
-                  <AtSign className="size-3" />
-                  Mention only
-                </>
-              ) : (
-                <>
-                  <MessageSquare className="size-3" />
-                  Always reply
-                </>
-              )}
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={!writable || managing}
+                onClick={() => void handleToggleReplyMode()}
+                className="hidden h-5.5 gap-1 px-2 text-[11px] sm:inline-flex"
+                title="Toggle room agent reply mode (Always vs @Mention only)"
+              >
+                {activeChat.reply_mode === "mention" ? (
+                  <>
+                    <AtSign className="size-3" />
+                    Mention only
+                  </>
+                ) : (
+                  <>
+                    <MessageSquare className="size-3" />
+                    Always reply
+                  </>
+                )}
+              </Button>
+              <Button
+                type="button"
+                variant={activeChat.prompt ? "secondary" : "outline"}
+                size="xs"
+                disabled={!writable || managing}
+                onClick={() => {
+                  setPromptValue(activeChat.prompt || "");
+                  setPromptOpen(true);
+                }}
+                className="hidden h-5.5 gap-1 px-2 text-[11px] sm:inline-flex"
+                title={activeChat.prompt ? "Edit room prompt" : "Set room-specific prompt"}
+              >
+                <FileText className="size-3" />
+                {activeChat.prompt ? "Prompt *" : "Prompt"}
+              </Button>
+            </>
           )}
         </div>
 
@@ -713,6 +776,45 @@ export function ChatWorkspace({
               </Button>
               <Button type="submit" disabled={managing || !forkText.trim()}>
                 Start thread
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={promptOpen} onOpenChange={setPromptOpen}>
+        <DialogContent>
+          <DialogTitle>Room prompt</DialogTitle>
+          <DialogDescription>
+            Instructions injected alongside the pool prompt for this room and any forked threads.
+            Leave blank to clear.
+          </DialogDescription>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSaveRoomPrompt();
+            }}
+            className="space-y-3"
+          >
+            <textarea
+              rows={5}
+              value={promptValue}
+              onChange={(e) => setPromptValue(e.target.value)}
+              placeholder="Room-specific instructions…"
+              className="flex min-h-[120px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-xs shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              autoFocus
+            />
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setPromptOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={managing}>
+                Save prompt
               </Button>
             </div>
           </form>

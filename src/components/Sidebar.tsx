@@ -86,6 +86,7 @@ export function Sidebar({
     writable,
     projectLimited,
     chatPool,
+    chatPools,
     chats,
     attention,
     runs,
@@ -100,6 +101,7 @@ export function Sidebar({
   const [roomName, setRoomName] = useState("");
   const [roomPool, setRoomPool] = useState("");
   const [roomMode, setRoomMode] = useState<"always" | "mention">("mention");
+  const [roomPrompt, setRoomPrompt] = useState("");
   const [roomError, setRoomError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -177,30 +179,34 @@ export function Sidebar({
     setBusy(true);
     setRoomError("");
     try {
+      const targetPool = (roomPool || chatPool || chatPools[0] || "").trim();
       const info = await deskClient.manageChat({
         action: "room",
         name: roomName.trim(),
-        pool: roomPool.trim() || undefined,
+        pool: targetPool || undefined,
         reply_mode: roomMode,
+        prompt: roomPrompt.trim() || undefined,
       });
       const fields = info.ticket?.fields as
-        | { key?: string; reply_mode?: string; room?: boolean }
+        | { key?: string; reply_mode?: string; prompt?: string; room?: boolean }
         | undefined;
       const created: ChatSession = {
         id: info.id,
         key: fields?.key || `room:${info.id}`,
-        pool: info.ticket?.pool || roomPool.trim() || chatPool,
+        pool: info.ticket?.pool || targetPool || chatPool,
         title: info.display_name || roomName.trim(),
         alive: info.alive,
         state: info.busy ? "working" : "suspended",
         named: true,
         room: true,
         reply_mode: fields?.reply_mode || roomMode,
+        prompt: fields?.prompt || roomPrompt.trim() || undefined,
         updated: info.ticket?.updated_at || new Date().toISOString(),
       };
       setRoomOpen(false);
       setRoomName("");
       setRoomPool("");
+      setRoomPrompt("");
       onSelectChat(created);
       onCloseMobile?.();
       void refresh();
@@ -757,14 +763,42 @@ export function Sidebar({
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-muted-foreground" htmlFor="room-pool">
-                Chat pool (optional, defaults to {chatPool || "Desk chat pool"})
+                Chat pool
               </label>
-              <Input
-                id="room-pool"
-                value={roomPool}
-                onChange={(e) => setRoomPool(e.target.value)}
-                placeholder={chatPool || "operator"}
-                className="font-mono text-xs"
+              {chatPools.length > 0 ? (
+                <select
+                  id="room-pool"
+                  value={roomPool || chatPool || chatPools[0]}
+                  onChange={(e) => setRoomPool(e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 font-mono text-xs shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  {chatPools.map((pool) => (
+                    <option key={pool} value={pool}>
+                      {pool}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <Input
+                  id="room-pool"
+                  value={roomPool}
+                  onChange={(e) => setRoomPool(e.target.value)}
+                  placeholder={chatPool || "operator"}
+                  className="font-mono text-xs"
+                />
+              )}
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-muted-foreground" htmlFor="room-prompt">
+                Room prompt (optional)
+              </label>
+              <textarea
+                id="room-prompt"
+                rows={3}
+                value={roomPrompt}
+                onChange={(e) => setRoomPrompt(e.target.value)}
+                placeholder="Instructions injected for this room and its forked threads…"
+                className="flex min-h-[72px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-xs shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               />
             </div>
             <div className="space-y-1.5">
