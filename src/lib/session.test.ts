@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { SessionEvent } from "./rpc.d.ts";
+import type { SessionEvent } from "./client";
 import {
   buildTranscriptRows,
   holderSession,

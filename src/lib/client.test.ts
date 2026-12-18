@@ -1,67 +1,84 @@
+import { Code } from "@connectrpc/connect";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, canWrite, createDeskClient, isProjectLimited } from "./client";
 
-function mockResponse(body: unknown, status = 200): Response {
+function connectJSONResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json" },
   });
 }
 
-describe("createDeskClient", () => {
-  it("resolves API paths under a subpath baseURL and sends CSRF header on POST only", async () => {
+describe("createDeskClient (ConnectRPC)", () => {
+  it("routes ConnectRPC calls under a subpath baseURL and sends CSRF header", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(mockResponse({ user: "alice", role: "operator" }))
-      .mockResolvedValueOnce(mockResponse({ session: "s1", message: { id: "m1" } }));
+      .mockResolvedValueOnce(
+        connectJSONResponse({
+          user: "alice",
+          role: "operator",
+          chatPools: ["operator", "retail-chat"],
+          apiVersion: "jobshop.desk.v1",
+        }),
+      )
+      .mockResolvedValueOnce(connectJSONResponse({ session: "s1", messageId: "m1" }));
 
     const client = createDeskClient({
       baseURL: "https://desk.example.com/prefix/jobshop/",
+      useBinaryFormat: false,
       fetch: fetchMock,
     });
 
     const who = await client.whoami();
-    expect(who).toEqual({ user: "alice", role: "operator" });
+    expect(who).toEqual({
+      user: "alice",
+      role: "operator",
+      chat_pools: ["operator", "retail-chat"],
+      api_version: "jobshop.desk.v1",
+    });
 
-    const [getUrl, getInit] = fetchMock.mock.calls[0];
-    expect(getUrl).toBe("https://desk.example.com/prefix/jobshop/api/whoami");
-    expect(getInit?.method).toBe("GET");
-    const getHeaders = getInit?.headers as Record<string, string> | undefined;
-    expect(getHeaders?.["X-Jobshop-Desk"]).toBeUndefined();
+    const [whoUrl, whoInit] = fetchMock.mock.calls[0];
+    expect(String(whoUrl)).toBe(
+      "https://desk.example.com/prefix/jobshop/jobshop.desk.v1.DeskService/GetWhoami",
+    );
+    expect(whoInit?.method).toBe("POST");
+    expect(new Headers(whoInit?.headers).get("X-Jobshop-Desk")).toBe("1");
 
-    await client.sendChat({ session: "s1", text: "hello" });
-    const [postUrl, postInit] = fetchMock.mock.calls[1];
-    expect(postUrl).toBe("https://desk.example.com/prefix/jobshop/api/chat/send");
-    expect(postInit?.method).toBe("POST");
-    const postHeaders = postInit?.headers as Record<string, string> | undefined;
-    expect(postHeaders?.["X-Jobshop-Desk"]).toBe("1");
-    expect(postInit?.credentials).toBe("same-origin");
+    const sent = await client.sendChat({ session: "s1", text: "hello", no_reply: true });
+    expect(sent).toEqual({ session: "s1", message: { id: "m1" }, started: false });
+    const [sendUrl, sendInit] = fetchMock.mock.calls[1];
+    expect(String(sendUrl)).toBe(
+      "https://desk.example.com/prefix/jobshop/jobshop.desk.v1.DeskService/SendChat",
+    );
+    expect(new Headers(sendInit?.headers).get("X-Jobshop-Desk")).toBe("1");
   });
 
-  it("rejects non-HTTP baseURLs and path traversal outside baseURL", async () => {
+  it("rejects non-HTTP baseURLs and path traversal outside baseURL", () => {
     expect(() => createDeskClient({ baseURL: "javascript:alert(1)" })).toThrow(TypeError);
 
     const client = createDeskClient({
       baseURL: "https://desk.example.com/sub/",
       fetch: vi.fn<typeof fetch>(),
     });
-    await expect(client.traceView("../../escape")).rejects.toThrow(TypeError);
+    expect(() => client.url("../../escape")).toThrow(TypeError);
   });
 
-  it("throws ApiError with status and code on HTTP errors", async () => {
+  it("maps ConnectRPC errors to ApiError", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(mockResponse({ error: "forbidden", code: "permission_denied" }, 403));
+      .mockResolvedValueOnce(
+        connectJSONResponse({ code: "permission_denied", message: "forbidden" }, 403),
+      );
 
     const client = createDeskClient({
       baseURL: "http://127.0.0.1:7480/",
+      useBinaryFormat: false,
       fetch: fetchMock,
     });
 
     await expect(client.overview()).rejects.toMatchObject({
       name: "ApiError",
-      status: 403,
-      code: "permission_denied",
+      status: Code.PermissionDenied,
       message: "forbidden",
     } satisfies Partial<ApiError>);
   });

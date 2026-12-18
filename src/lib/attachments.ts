@@ -1,4 +1,4 @@
-import type { AttachmentContent as WireAttachment } from "./rpc.d.ts";
+import type { AttachmentContent as WireAttachment } from "./client";
 
 export interface ComposerAttachment {
   id: string;
@@ -53,18 +53,11 @@ export function revokeAttachments(items: ComposerAttachment[]): void {
 
 export async function encodeAttachments(items: ComposerAttachment[]): Promise<WireAttachment[]> {
   return Promise.all(
-    items.map(async ({ file }) => {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      let binary = "";
-      for (let i = 0; i < bytes.length; i += 8192) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      }
-      return {
-        name: file.name,
-        mime_type: file.type.startsWith("image/") ? file.type : "text/plain",
-        data: btoa(binary),
-      };
-    }),
+    items.map(async ({ file }) => ({
+      name: file.name,
+      mime_type: file.type.startsWith("image/") ? file.type : "text/plain",
+      data: new Uint8Array(await file.arrayBuffer()),
+    })),
   );
 }
 

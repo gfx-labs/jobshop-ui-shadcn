@@ -1,4 +1,4 @@
-import type { SessionEvent } from "./rpc.d.ts";
+import type { SessionEvent } from "./client";
 
 export interface PendingMessage {
   id: string;

@@ -26,6 +26,10 @@ export default defineConfig({
         target: process.env.JOBSHOP_DESK_TARGET || "http://127.0.0.1:7480",
         changeOrigin: false,
       },
+      "/jobshop.desk.v1.DeskService": {
+        target: process.env.JOBSHOP_DESK_TARGET || "http://127.0.0.1:7480",
+        changeOrigin: false,
+      },
     },
   },
 });

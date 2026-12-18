@@ -21,7 +21,7 @@ buildNpmPackage {
     ];
   };
 
-  npmDepsHash = "sha256-9+l4sBt/ax4eU8SkYO/+bhu5xZsZ3wwcSv3NqKTN6R4=";
+  npmDepsHash = "sha256-HLf2lbwWQdcNlAZnJWzmjisy3Ca6m6DKkmJwiHegdu0=";
 
   installPhase = ''
     runHook preInstall

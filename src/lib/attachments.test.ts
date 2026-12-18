@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isLargePaste, validateAttachments } from "./attachments";
-import type { RunResult, Ticket } from "./rpc.d.ts";
+import type { RunResult, Ticket } from "./client";
 import { runSummary, stepLabel } from "./runs";
 
 describe("attachments helpers", () => {
