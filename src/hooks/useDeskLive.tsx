@@ -10,6 +10,7 @@ import {
 import {
   canWrite,
   deskClient,
+  isAdmin,
   isProjectLimited,
   type AttentionItem,
   type AttentionResult,
@@ -24,6 +25,7 @@ import {
 export interface DeskLiveValue {
   whoami: DeskWhoami | null;
   writable: boolean;
+  admin: boolean;
   projectLimited: boolean;
   chatPool: string;
   chatPools: string[];
@@ -137,6 +139,7 @@ export function DeskLiveProvider({ children }: { children: ReactNode }) {
     () => ({
       whoami,
       writable: canWrite(whoami),
+      admin: isAdmin(whoami),
       projectLimited: isProjectLimited(whoami),
       chatPool,
       chatPools,

@@ -394,6 +394,11 @@ export function canWrite(whoami: DeskWhoami | null): boolean {
   return whoami.role !== "viewer";
 }
 
+export function isAdmin(whoami: DeskWhoami | null): boolean {
+  if (!whoami?.user) return true; // no proxy user => local full admin
+  return whoami.role === "admin";
+}
+
 export function isProjectLimited(whoami: DeskWhoami | null): boolean {
   return !!whoami?.projects?.length;
 }

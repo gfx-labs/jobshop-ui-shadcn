@@ -84,6 +84,7 @@ export function Sidebar({
   const {
     whoami,
     writable,
+    admin,
     projectLimited,
     chatPool,
     chatPools,
@@ -393,7 +394,7 @@ export function Sidebar({
               ⌘K
             </kbd>
           </Button>
-          {writable && (
+          {admin && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -476,13 +477,13 @@ export function Sidebar({
       {/* Scrollable rooms & chats */}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
         {/* Rooms with nested threads */}
-        {(grouped.rooms.length > 0 || writable) && (
+        {(grouped.rooms.length > 0 || admin) && (
           <div className="mb-2.5">
             <div className="flex items-center justify-between px-2 py-1">
               <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 Rooms
               </span>
-              {writable && (
+              {admin && (
                 <button
                   type="button"
                   onClick={() => {
@@ -510,7 +511,7 @@ export function Sidebar({
                       <ChatRow
                         chat={room}
                         active={view === "chat" && activeChatId === room.id}
-                        writable={writable}
+                        writable={admin}
                         busy={busy}
                         onSelect={() => {
                           onSelectChat(room);

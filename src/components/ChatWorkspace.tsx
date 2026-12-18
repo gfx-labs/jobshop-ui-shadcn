@@ -68,7 +68,8 @@ export function ChatWorkspace({
   onWatchSession,
   onOpenMobileSidebar,
 }: ChatWorkspaceProps) {
-  const { whoami, writable, chatPool, chatPools, chats, attention, runs, refresh } = useDeskLive();
+  const { whoami, writable, admin, chatPool, chatPools, chats, attention, runs, refresh } =
+    useDeskLive();
 
   const sessionId = activeChat?.id ?? watchedSessionId;
   const { frames, connection, error: streamError, prepend } = useSessionFrames(sessionId);
@@ -635,10 +636,14 @@ export function ChatWorkspace({
                 type="button"
                 variant="outline"
                 size="xs"
-                disabled={!writable || managing}
+                disabled={!admin || managing}
                 onClick={() => void handleToggleReplyMode()}
                 className="hidden h-5.5 gap-1 px-2 text-[11px] sm:inline-flex"
-                title="Toggle room agent reply mode (Always vs @Mention only)"
+                title={
+                  admin
+                    ? "Toggle room agent reply mode (Always vs @Mention only)"
+                    : "Room reply mode (admin only)"
+                }
               >
                 {activeChat.reply_mode === "mention" ? (
                   <>
@@ -652,21 +657,23 @@ export function ChatWorkspace({
                   </>
                 )}
               </Button>
-              <Button
-                type="button"
-                variant={activeChat.prompt ? "secondary" : "outline"}
-                size="xs"
-                disabled={!writable || managing}
-                onClick={() => {
-                  setPromptValue(activeChat.prompt || "");
-                  setPromptOpen(true);
-                }}
-                className="hidden h-5.5 gap-1 px-2 text-[11px] sm:inline-flex"
-                title={activeChat.prompt ? "Edit room prompt" : "Set room-specific prompt"}
-              >
-                <FileText className="size-3" />
-                {activeChat.prompt ? "Prompt *" : "Prompt"}
-              </Button>
+              {admin && (
+                <Button
+                  type="button"
+                  variant={activeChat.prompt ? "secondary" : "outline"}
+                  size="xs"
+                  disabled={managing}
+                  onClick={() => {
+                    setPromptValue(activeChat.prompt || "");
+                    setPromptOpen(true);
+                  }}
+                  className="hidden h-5.5 gap-1 px-2 text-[11px] sm:inline-flex"
+                  title={activeChat.prompt ? "Edit room prompt" : "Set room-specific prompt"}
+                >
+                  <FileText className="size-3" />
+                  {activeChat.prompt ? "Prompt *" : "Prompt"}
+                </Button>
+              )}
               <Button
                 type="button"
                 variant={activeChat.bindings?.length ? "secondary" : "outline"}
@@ -720,7 +727,7 @@ export function ChatWorkspace({
                   <Copy className="size-3.5" />
                   Copy session ID
                 </DropdownMenuItem>
-                {writable && !isArchived && (
+                {(activeChat.room ? admin : writable) && !isArchived && (
                   <>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
@@ -730,11 +737,11 @@ export function ChatWorkspace({
                       }}
                     >
                       <Pencil className="size-3.5" />
-                      Rename chat
+                      {activeChat.room ? "Rename room" : "Rename chat"}
                     </DropdownMenuItem>
                     <DropdownMenuItem destructive onSelect={() => void handleArchive()}>
                       <Archive className="size-3.5" />
-                      Archive chat
+                      {activeChat.room ? "Archive room" : "Archive chat"}
                     </DropdownMenuItem>
                   </>
                 )}
@@ -885,7 +892,7 @@ export function ChatWorkspace({
                       )}
                     </div>
                   </div>
-                  {writable && (
+                  {admin && (
                     <Button
                       type="button"
                       variant="ghost"
@@ -905,7 +912,7 @@ export function ChatWorkspace({
               </p>
             )}
           </div>
-          {writable && (
+          {admin && (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
