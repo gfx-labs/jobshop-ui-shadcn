@@ -8,12 +8,14 @@ import {
   FileText,
   GitBranch,
   Hash,
+  Link2,
   Menu,
   MessageSquare,
   MessageSquarePlus,
   MoreHorizontal,
   Pencil,
   Sparkles,
+  Trash2,
   Workflow,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -86,6 +88,15 @@ export function ChatWorkspace({
   const [renameValue, setRenameValue] = useState("");
   const [promptOpen, setPromptOpen] = useState(false);
   const [promptValue, setPromptValue] = useState("");
+  const [gatewaysOpen, setGatewaysOpen] = useState(false);
+  const [bindGateway, setBindGateway] = useState("");
+  const [bindChannel, setBindChannel] = useState("");
+  const [bindLabel, setBindLabel] = useState("");
+  const [bindDirection, setBindDirection] = useState<"bidirectional" | "inbound" | "outbound">(
+    "bidirectional",
+  );
+  const [bindRelayHumans, setBindRelayHumans] = useState(true);
+  const [bindError, setBindError] = useState("");
   const [forkAnchor, setForkAnchor] = useState<ThreadAnchor | null>(null);
   const [forkTitle, setForkTitle] = useState("");
   const [forkText, setForkText] = useState("");
@@ -235,6 +246,46 @@ export function ChatWorkspace({
       await deskClient.cancelChat(sessionId);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleBindGateway() {
+    if (!activeChat || !bindGateway.trim() || !bindChannel.trim()) return;
+    setManaging(true);
+    setBindError("");
+    try {
+      await deskClient.bindRoom({
+        session: activeChat.id,
+        gateway: bindGateway.trim(),
+        channel: bindChannel.trim(),
+        label: bindLabel.trim() || undefined,
+        direction: bindDirection,
+        relay_humans: bindRelayHumans,
+      });
+      setBindGateway("");
+      setBindChannel("");
+      setBindLabel("");
+      setBindDirection("bidirectional");
+      setBindRelayHumans(true);
+      await refresh();
+    } catch (err) {
+      setBindError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setManaging(false);
+    }
+  }
+
+  async function handleUnbindGateway(gateway: string, channel: string) {
+    if (!activeChat) return;
+    setManaging(true);
+    setBindError("");
+    try {
+      await deskClient.unbindRoom({ gateway, channel, session: activeChat.id });
+      await refresh();
+    } catch (err) {
+      setBindError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setManaging(false);
     }
   }
 
@@ -616,6 +667,22 @@ export function ChatWorkspace({
                 <FileText className="size-3" />
                 {activeChat.prompt ? "Prompt *" : "Prompt"}
               </Button>
+              <Button
+                type="button"
+                variant={activeChat.bindings?.length ? "secondary" : "outline"}
+                size="xs"
+                onClick={() => {
+                  setBindError("");
+                  setGatewaysOpen(true);
+                }}
+                className="hidden h-5.5 gap-1 px-2 text-[11px] sm:inline-flex"
+                title="Manage connected external gateways for this room"
+              >
+                <Link2 className="size-3" />
+                {activeChat.bindings?.length
+                  ? `${activeChat.bindings.length} ${activeChat.bindings.length === 1 ? "gateway" : "gateways"}`
+                  : "Gateways"}
+              </Button>
             </>
           )}
         </div>
@@ -779,6 +846,135 @@ export function ChatWorkspace({
               </Button>
             </div>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={gatewaysOpen} onOpenChange={setGatewaysOpen}>
+        <DialogContent>
+          <DialogTitle>Connected gateways</DialogTitle>
+          <DialogDescription>
+            Bind this room to one or more external gateway channels (Discord, Slack, Teams, Matrix).
+            Bindings are stored in the database and enforce loop prevention and relay rules
+            server-side.
+          </DialogDescription>
+          <div className="space-y-2">
+            {activeChat?.bindings?.length ? (
+              activeChat.bindings.map((b) => (
+                <div
+                  key={`${b.gateway}:${b.channel}`}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono font-medium">
+                        {b.gateway}:{b.channel}
+                      </span>
+                      {b.label && <span className="text-muted-foreground">({b.label})</span>}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+                        {b.direction}
+                      </Badge>
+                      <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+                        {b.relay_humans ? "relay humans" : "agent + notes only"}
+                      </Badge>
+                      {b.source === "config" && (
+                        <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                          config
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+                  {writable && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={managing}
+                      aria-label={`Unbind ${b.gateway}:${b.channel}`}
+                      onClick={() => void handleUnbindGateway(b.gateway, b.channel)}
+                    >
+                      <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
+                    </Button>
+                  )}
+                </div>
+              ))
+            ) : (
+              <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
+                No external gateways connected to this room yet.
+              </p>
+            )}
+          </div>
+          {writable && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleBindGateway();
+              }}
+              className="space-y-2.5 border-t border-border pt-3"
+            >
+              <div className="grid grid-cols-2 gap-2">
+                <Input
+                  value={bindGateway}
+                  onChange={(e) => setBindGateway(e.target.value)}
+                  placeholder="Gateway (e.g. discord, slack)"
+                  className="h-8 text-xs"
+                />
+                <Input
+                  value={bindChannel}
+                  onChange={(e) => setBindChannel(e.target.value)}
+                  placeholder="Channel ID (e.g. C01234)"
+                  className="h-8 font-mono text-xs"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <Input
+                  value={bindLabel}
+                  onChange={(e) => setBindLabel(e.target.value)}
+                  placeholder="Label (optional, e.g. #ops)"
+                  className="h-8 text-xs"
+                />
+                <select
+                  aria-label="Binding direction"
+                  value={bindDirection}
+                  onChange={(e) =>
+                    setBindDirection(e.target.value as "bidirectional" | "inbound" | "outbound")
+                  }
+                  className="h-8 rounded-md border border-input bg-transparent px-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <option value="bidirectional">Bidirectional</option>
+                  <option value="inbound">Inbound only</option>
+                  <option value="outbound">Outbound only</option>
+                </select>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={bindRelayHumans}
+                  onChange={(e) => setBindRelayHumans(e.target.checked)}
+                />
+                Relay human messages from other gateways &amp; Desk
+              </label>
+              {bindError && <p className="text-xs text-destructive">{bindError}</p>}
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setGatewaysOpen(false)}
+                >
+                  Close
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={managing || !bindGateway.trim() || !bindChannel.trim()}
+                >
+                  Add binding
+                </Button>
+              </div>
+            </form>
+          )}
         </DialogContent>
       </Dialog>
 

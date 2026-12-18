@@ -5,6 +5,8 @@ import {
   DeskService,
   type AttentionItem as ProtoAttentionItem,
   type ChatSession as ProtoChatSession,
+  type MessageOrigin as ProtoMessageOrigin,
+  type RoomBinding as ProtoRoomBinding,
   type SessionEvent as ProtoSessionEvent,
 } from "./gen/jobshop/desk/v1/desk_pb.js";
 
@@ -76,10 +78,44 @@ export interface AttentionChatResult {
   started?: boolean;
 }
 
+export interface MessageOrigin {
+  gateway: string;
+  channel: string;
+  message_id?: string;
+  author?: string;
+  author_id?: string;
+}
+
+export interface RoomBinding {
+  gateway: string;
+  channel: string;
+  session: string;
+  label?: string;
+  direction: "bidirectional" | "inbound" | "outbound" | string;
+  relay_humans: boolean;
+  source?: string;
+  meta?: Record<string, string>;
+  created_by?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface BindRoomParams {
+  session: string;
+  gateway: string;
+  channel: string;
+  label?: string;
+  direction?: "bidirectional" | "inbound" | "outbound" | string;
+  relay_humans?: boolean;
+  meta?: Record<string, string>;
+}
+
 export interface PromptMessage {
   id: string;
   from: string;
   text: string;
+  origin?: MessageOrigin;
+  passive?: boolean;
 }
 
 export interface SessionImage {
@@ -270,6 +306,7 @@ export interface ChatSession {
   root_seq?: number;
   root_message?: string;
   thread_count?: number;
+  bindings?: RoomBinding[];
   updated: string;
 }
 
@@ -397,6 +434,33 @@ function toBytes(data: Uint8Array | string): Uint8Array {
   return out;
 }
 
+function fromProtoOrigin(o?: ProtoMessageOrigin): MessageOrigin | undefined {
+  if (!o || !o.gateway) return undefined;
+  return {
+    gateway: o.gateway,
+    channel: o.channel,
+    message_id: o.messageId || undefined,
+    author: o.author || undefined,
+    author_id: o.authorId || undefined,
+  };
+}
+
+function fromProtoRoomBinding(b: ProtoRoomBinding): RoomBinding {
+  return {
+    gateway: b.gateway,
+    channel: b.channel,
+    session: b.session,
+    label: b.label || undefined,
+    direction: b.direction || "bidirectional",
+    relay_humans: b.relayHumans,
+    source: b.source || undefined,
+    meta: Object.keys(b.meta).length ? { ...b.meta } : undefined,
+    created_by: b.createdBy || undefined,
+    created_at: b.createdAt ? toISOString(b.createdAt) : undefined,
+    updated_at: b.updatedAt ? toISOString(b.updatedAt) : undefined,
+  };
+}
+
 function fromProtoChat(cs: ProtoChatSession): ChatSession {
   return {
     id: cs.id,
@@ -413,6 +477,7 @@ function fromProtoChat(cs: ProtoChatSession): ChatSession {
     root_seq: cs.rootSeq ? Number(cs.rootSeq) : undefined,
     root_message: cs.rootMessage || undefined,
     thread_count: cs.threadCount || undefined,
+    bindings: cs.bindings.length ? cs.bindings.map(fromProtoRoomBinding) : undefined,
     updated: toISOString(cs.updatedAt),
   };
 }
@@ -454,7 +519,13 @@ function fromProtoSessionEvent(ev: ProtoSessionEvent): SessionEvent {
       : undefined,
     context: ev.context || undefined,
     messages: ev.messages.length
-      ? ev.messages.map((m) => ({ id: m.id, from: m.from, text: m.text }))
+      ? ev.messages.map((m) => ({
+          id: m.id,
+          from: m.from,
+          text: m.text,
+          origin: fromProtoOrigin(m.origin),
+          passive: m.passive || undefined,
+        }))
       : undefined,
     raw_prompt: ev.rawPrompt || undefined,
     tool: ev.tool
@@ -650,6 +721,64 @@ export function createDeskClient(opts: DeskClientOptions = {}) {
           alive: !!res.session?.alive,
           busy: res.session?.state === "working",
         };
+      } catch (err) {
+        toApiError(err);
+      }
+    },
+    listRoomBindings: async (
+      filter: { session?: string; gateway?: string; channel?: string } = {},
+      signal?: AbortSignal,
+    ): Promise<RoomBinding[]> => {
+      try {
+        const res = await rpc.listRoomBindings(
+          {
+            session: filter.session || "",
+            gateway: filter.gateway || "",
+            channel: filter.channel || "",
+          },
+          { signal },
+        );
+        return res.bindings.map(fromProtoRoomBinding);
+      } catch (err) {
+        toApiError(err);
+      }
+    },
+    bindRoom: async (params: BindRoomParams, signal?: AbortSignal): Promise<RoomBinding> => {
+      try {
+        const res = await rpc.bindRoom(
+          {
+            session: params.session,
+            gateway: params.gateway,
+            channel: params.channel,
+            label: params.label || "",
+            direction: params.direction || "bidirectional",
+            relayHumans: params.relay_humans,
+            meta: params.meta || {},
+          },
+          { signal },
+        );
+        if (!res.binding) {
+          throw new ApiError("empty binding response", 500);
+        }
+        return fromProtoRoomBinding(res.binding);
+      } catch (err) {
+        toApiError(err);
+      }
+    },
+    unbindRoom: async (
+      params: { gateway: string; channel: string; session?: string },
+      signal?: AbortSignal,
+    ): Promise<{ removed: boolean }> => {
+      try {
+        const res = await rpc.unbindRoom(
+          {
+            gateway: params.gateway,
+            channel: params.channel,
+            session: params.session || "",
+          },
+          { signal },
+        );
+        return { removed: res.removed };
       } catch (err) {
         toApiError(err);
       }

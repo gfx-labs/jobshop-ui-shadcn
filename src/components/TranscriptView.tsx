@@ -333,9 +333,18 @@ function TranscriptRowItem({
                   isNote && "border border-dashed border-border/80 bg-muted/40",
                 )}
               >
-                {(!isSelf || isNote) && (
+                {(!isSelf || isNote || !!msg.origin?.gateway) && (
                   <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-                    <span>{sender}</span>
+                    <span>{msg.origin?.author || sender}</span>
+                    {msg.origin?.gateway && (
+                      <Badge
+                        variant="secondary"
+                        className="h-4 px-1.5 font-mono text-[10px] font-normal"
+                        title={`${msg.origin.gateway}:${msg.origin.channel}`}
+                      >
+                        {msg.origin.gateway}
+                      </Badge>
+                    )}
                     {isNote && (
                       <Badge variant="outline" className="h-4 px-1.5 text-[10px] font-normal">
                         note
