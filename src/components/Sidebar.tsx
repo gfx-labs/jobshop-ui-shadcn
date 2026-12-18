@@ -1,7 +1,10 @@
 import {
   Archive,
+  AtSign,
   Bell,
   ChevronRight,
+  CornerDownRight,
+  Hash,
   Loader2,
   MessageSquare,
   MessageSquarePlus,
@@ -10,9 +13,11 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  Plus,
   Search,
   Shield,
   Sun,
+  Tag,
   Workflow,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -51,12 +56,16 @@ interface SidebarProps {
 
 function isAttentionChat(chat: ChatSession): boolean {
   const key = chat.key || "";
-  return key.startsWith("attention:") || key.startsWith("escalate:");
+  return (
+    key.startsWith("attention:") || key.startsWith("escalation:") || key.startsWith("escalate:")
+  );
 }
 
 function chatLabel(chat: ChatSession): string {
   return (
-    chat.title?.trim() || chat.key?.replace(/^(attention|escalate):/, "") || chat.id.slice(0, 10)
+    chat.title?.trim() ||
+    chat.key?.replace(/^(attention|escalation|escalate|room|thread):/, "") ||
+    chat.id.slice(0, 10)
   );
 }
 
@@ -72,32 +81,67 @@ export function Sidebar({
   onToggleTheme,
   onCloseMobile,
 }: SidebarProps) {
-  const { whoami, writable, projectLimited, chats, attention, runs, connection, refresh } =
-    useDeskLive();
+  const {
+    whoami,
+    writable,
+    projectLimited,
+    chatPool,
+    chats,
+    attention,
+    runs,
+    connection,
+    refresh,
+  } = useDeskLive();
   const [search, setSearch] = useState("");
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<ChatSession | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [roomOpen, setRoomOpen] = useState(false);
+  const [roomName, setRoomName] = useState("");
+  const [roomPool, setRoomPool] = useState("");
+  const [roomMode, setRoomMode] = useState<"always" | "mention">("mention");
+  const [roomError, setRoomError] = useState("");
   const [busy, setBusy] = useState(false);
 
   const grouped = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const filtered = q
-      ? chats.filter((c) =>
-          [c.title, c.key, c.id].filter(Boolean).some((v) => v!.toLowerCase().includes(q)),
-        )
-      : chats;
+    const matches = (c: ChatSession) =>
+      !q ||
+      [c.title, c.key, c.id, c.pool].filter(Boolean).some((v) => v!.toLowerCase().includes(q));
 
+    const threadsByParent = new Map<string, ChatSession[]>();
+    const openRoomIds = new Set<string>();
+    for (const c of chats) {
+      if (c.state !== "archived" && c.room) openRoomIds.add(c.id);
+    }
+    for (const c of chats) {
+      if (c.state === "archived" || !c.parent_session) continue;
+      const list = threadsByParent.get(c.parent_session) || [];
+      list.push(c);
+      threadsByParent.set(c.parent_session, list);
+    }
+
+    const rooms: ChatSession[] = [];
     const working: ChatSession[] = [];
     const regular: ChatSession[] = [];
     const escalated: ChatSession[] = [];
     const archived: ChatSession[] = [];
 
-    for (const c of filtered) {
+    for (const c of chats) {
       if (c.state === "archived") {
-        archived.push(c);
+        if (matches(c)) archived.push(c);
         continue;
       }
+      if (c.room) {
+        const childThreads = threadsByParent.get(c.id) || [];
+        if (matches(c) || childThreads.some(matches)) rooms.push(c);
+        continue;
+      }
+      // Threads nested under an open room are rendered inside the Rooms section.
+      if (c.parent_session && openRoomIds.has(c.parent_session)) {
+        continue;
+      }
+      if (!matches(c)) continue;
       if (c.state === "working") {
         working.push(c);
       } else if (isAttentionChat(c)) {
@@ -107,7 +151,7 @@ export function Sidebar({
       }
     }
 
-    return { working, regular, escalated, archived };
+    return { rooms, threadsByParent, working, regular, escalated, archived, q };
   }, [chats, search]);
 
   async function handleRenameSubmit(e: React.FormEvent) {
@@ -122,6 +166,46 @@ export function Sidebar({
       });
       setRenameTarget(null);
       await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateRoom(e: React.FormEvent) {
+    e.preventDefault();
+    if (!roomName.trim()) return;
+    setBusy(true);
+    setRoomError("");
+    try {
+      const info = await deskClient.manageChat({
+        action: "room",
+        name: roomName.trim(),
+        pool: roomPool.trim() || undefined,
+        reply_mode: roomMode,
+      });
+      const fields = info.ticket?.fields as
+        | { key?: string; reply_mode?: string; room?: boolean }
+        | undefined;
+      const created: ChatSession = {
+        id: info.id,
+        key: fields?.key || `room:${info.id}`,
+        pool: info.ticket?.pool || roomPool.trim() || chatPool,
+        title: info.display_name || roomName.trim(),
+        alive: info.alive,
+        state: info.busy ? "working" : "suspended",
+        named: true,
+        room: true,
+        reply_mode: fields?.reply_mode || roomMode,
+        updated: info.ticket?.updated_at || new Date().toISOString(),
+      };
+      setRoomOpen(false);
+      setRoomName("");
+      setRoomPool("");
+      onSelectChat(created);
+      onCloseMobile?.();
+      void refresh();
+    } catch (err) {
+      setRoomError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -286,22 +370,43 @@ export function Sidebar({
 
       {/* Primary actions */}
       <div className="space-y-2 p-3 pb-2">
-        <Button
-          className="w-full justify-between"
-          size="sm"
-          onClick={() => {
-            onNewChat();
-            onCloseMobile?.();
-          }}
-        >
-          <span className="flex items-center gap-2">
-            <MessageSquarePlus className="size-4" />
-            New chat
-          </span>
-          <kbd className="rounded bg-primary-foreground/15 px-1.5 py-0.5 font-mono text-[10px]">
-            ⌘K
-          </kbd>
-        </Button>
+        <div className="flex gap-1.5">
+          <Button
+            className="flex-1 justify-between"
+            size="sm"
+            onClick={() => {
+              onNewChat();
+              onCloseMobile?.();
+            }}
+          >
+            <span className="flex items-center gap-2">
+              <MessageSquarePlus className="size-4" />
+              New chat
+            </span>
+            <kbd className="rounded bg-primary-foreground/15 px-1.5 py-0.5 font-mono text-[10px]">
+              ⌘K
+            </kbd>
+          </Button>
+          {writable && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  className="h-8 w-8 shrink-0"
+                  onClick={() => {
+                    setRoomError("");
+                    setRoomOpen(true);
+                  }}
+                  aria-label="New room"
+                >
+                  <Hash className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">New room</TooltipContent>
+            </Tooltip>
+          )}
+        </div>
 
         <nav className="grid grid-cols-2 gap-1" aria-label="Workspace views">
           <button
@@ -356,14 +461,92 @@ export function Sidebar({
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter chats…"
+            placeholder="Filter rooms & chats…"
             className="h-7.5 pl-8 text-xs"
           />
         </div>
       </div>
 
-      {/* Scrollable chat groups */}
+      {/* Scrollable rooms & chats */}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
+        {/* Rooms with nested threads */}
+        {(grouped.rooms.length > 0 || writable) && (
+          <div className="mb-2.5">
+            <div className="flex items-center justify-between px-2 py-1">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                Rooms
+              </span>
+              {writable && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoomError("");
+                    setRoomOpen(true);
+                  }}
+                  className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+                  aria-label="Create room"
+                  title="Create room"
+                >
+                  <Plus className="size-3.5" />
+                </button>
+              )}
+            </div>
+            {grouped.rooms.length === 0 ? (
+              <div className="px-2 py-1.5 text-xs text-muted-foreground/75">
+                {search ? "No matching rooms" : "Create a room for multi-user chat"}
+              </div>
+            ) : (
+              <div className="space-y-0.5">
+                {grouped.rooms.map((room) => {
+                  const threads = grouped.threadsByParent.get(room.id) || [];
+                  return (
+                    <div key={room.id} className="space-y-0.5">
+                      <ChatRow
+                        chat={room}
+                        active={view === "chat" && activeChatId === room.id}
+                        writable={writable}
+                        busy={busy}
+                        onSelect={() => {
+                          onSelectChat(room);
+                          onCloseMobile?.();
+                        }}
+                        onRename={() => {
+                          setRenameTarget(room);
+                          setRenameValue(chatLabel(room));
+                        }}
+                        onArchive={() => void handleArchive(room)}
+                      />
+                      {threads.length > 0 && (
+                        <div className="ml-4 space-y-0.5 border-l border-sidebar-border pl-2">
+                          {threads.map((thread) => (
+                            <ChatRow
+                              key={thread.id}
+                              chat={thread}
+                              isThread
+                              active={view === "chat" && activeChatId === thread.id}
+                              writable={writable}
+                              busy={busy}
+                              onSelect={() => {
+                                onSelectChat(thread);
+                                onCloseMobile?.();
+                              }}
+                              onRename={() => {
+                                setRenameTarget(thread);
+                                setRenameValue(chatLabel(thread));
+                              }}
+                              onArchive={() => void handleArchive(thread)}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {grouped.working.length > 0 && (
           <ChatGroup
             label="Working"
@@ -456,7 +639,7 @@ export function Sidebar({
         )}
       </div>
 
-      {/* Footer: user identity, role & scope, theme */}
+      {/* Footer: user identity, role, projects, tags, theme */}
       <div className="shrink-0 border-t border-sidebar-border p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
@@ -471,17 +654,34 @@ export function Sidebar({
                 </Badge>
               )}
             </div>
-            {projectLimited && whoami?.projects && (
+            {(projectLimited || (whoami?.tags && whoami.tags.length > 0)) && (
               <div className="mt-1 flex flex-wrap items-center gap-1">
-                <Shield className="size-3 text-muted-foreground" />
-                {whoami.projects.map((p) => (
-                  <span
-                    key={p}
-                    className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground"
-                  >
-                    {p}
-                  </span>
-                ))}
+                {projectLimited && whoami?.projects && (
+                  <>
+                    <Shield className="size-3 text-muted-foreground" />
+                    {whoami.projects.map((p) => (
+                      <span
+                        key={p}
+                        className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground"
+                      >
+                        {p}
+                      </span>
+                    ))}
+                  </>
+                )}
+                {whoami?.tags && whoami.tags.length > 0 && (
+                  <>
+                    <Tag className="size-3 text-muted-foreground" />
+                    {whoami.tags.map((t) => (
+                      <span
+                        key={t}
+                        className="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground"
+                      >
+                        {t}
+                      </span>
+                    ))}
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -510,13 +710,13 @@ export function Sidebar({
 
       <Dialog open={!!renameTarget} onOpenChange={(open) => !open && setRenameTarget(null)}>
         <DialogContent>
-          <DialogTitle>Rename chat</DialogTitle>
-          <DialogDescription>Choose a short name for this conversation.</DialogDescription>
-          <form onSubmit={handleRenameSubmit} className="mt-4 space-y-4">
+          <DialogTitle>Rename {renameTarget?.room ? "room" : "chat"}</DialogTitle>
+          <DialogDescription>Choose a short display name.</DialogDescription>
+          <form onSubmit={handleRenameSubmit} className="mt-2 space-y-4">
             <Input
               value={renameValue}
               onChange={(e) => setRenameValue(e.target.value)}
-              placeholder="Chat name"
+              placeholder="Name"
               autoFocus
             />
             <div className="flex justify-end gap-2">
@@ -525,6 +725,95 @@ export function Sidebar({
               </Button>
               <Button type="submit" disabled={busy || !renameValue.trim()}>
                 Save
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={roomOpen} onOpenChange={setRoomOpen}>
+        <DialogContent>
+          <DialogTitle>Create room</DialogTitle>
+          <DialogDescription>
+            Long-running room for multi-human chat and message threads.
+          </DialogDescription>
+          <form onSubmit={handleCreateRoom} className="mt-2 space-y-3">
+            {roomError && (
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {roomError}
+              </div>
+            )}
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-muted-foreground" htmlFor="room-name">
+                Room name
+              </label>
+              <Input
+                id="room-name"
+                value={roomName}
+                onChange={(e) => setRoomName(e.target.value)}
+                placeholder="e.g. Retail Ops"
+                autoFocus
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-muted-foreground" htmlFor="room-pool">
+                Chat pool (optional, defaults to {chatPool || "Desk chat pool"})
+              </label>
+              <Input
+                id="room-pool"
+                value={roomPool}
+                onChange={(e) => setRoomPool(e.target.value)}
+                placeholder={chatPool || "operator"}
+                className="font-mono text-xs"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <div className="text-xs font-medium text-muted-foreground">Agent reply mode</div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRoomMode("mention")}
+                  className={cn(
+                    "rounded-lg border px-3 py-2 text-left text-xs transition-colors",
+                    roomMode === "mention"
+                      ? "border-primary bg-accent font-medium"
+                      : "border-border hover:bg-accent/50",
+                  )}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <AtSign className="size-3.5" />
+                    Mention only
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-normal text-muted-foreground">
+                    Humans chat freely; wake on @agent
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRoomMode("always")}
+                  className={cn(
+                    "rounded-lg border px-3 py-2 text-left text-xs transition-colors",
+                    roomMode === "always"
+                      ? "border-primary bg-accent font-medium"
+                      : "border-border hover:bg-accent/50",
+                  )}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <MessageSquare className="size-3.5" />
+                    Always reply
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-normal text-muted-foreground">
+                    Every message wakes the agent
+                  </div>
+                </button>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="outline" onClick={() => setRoomOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={busy || !roomName.trim()}>
+                Create room
               </Button>
             </div>
           </form>
@@ -588,6 +877,7 @@ function ChatGroup({
 
 interface ChatRowProps {
   chat: ChatSession;
+  isThread?: boolean;
   active: boolean;
   writable: boolean;
   busy: boolean;
@@ -596,7 +886,16 @@ interface ChatRowProps {
   onArchive: () => void;
 }
 
-function ChatRow({ chat, active, writable, busy, onSelect, onRename, onArchive }: ChatRowProps) {
+function ChatRow({
+  chat,
+  isThread = false,
+  active,
+  writable,
+  busy,
+  onSelect,
+  onRename,
+  onArchive,
+}: ChatRowProps) {
   const working = chat.state === "working";
   const title = chatLabel(chat);
 
@@ -612,23 +911,42 @@ function ChatRow({ chat, active, writable, busy, onSelect, onRename, onArchive }
       <button
         type="button"
         onClick={onSelect}
-        className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
+        className={cn(
+          "flex min-w-0 flex-1 items-center gap-2 px-2 text-left",
+          isThread ? "py-1" : "py-1.5",
+        )}
       >
         <span className="shrink-0 text-muted-foreground">
           {working ? (
             <Loader2 className="size-3.5 animate-spin text-emerald-500" />
+          ) : chat.room ? (
+            <Hash className="size-3.5" />
+          ) : isThread ? (
+            <CornerDownRight className="size-3" />
           ) : (
             <MessageSquare className="size-3.5" />
           )}
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex items-center justify-between gap-1.5">
-            <span className="truncate text-[13px] font-medium leading-tight">{title}</span>
-            {chat.updated && (
-              <span className="shrink-0 text-[10px] text-muted-foreground group-hover:hidden">
-                {formatRelativeTime(chat.updated)}
-              </span>
-            )}
+            <span
+              className={cn(
+                "truncate leading-tight",
+                isThread ? "text-xs font-normal" : "text-[13px] font-medium",
+              )}
+            >
+              {title}
+            </span>
+            <span className="flex shrink-0 items-center gap-1 group-hover:hidden">
+              {chat.room && chat.reply_mode === "mention" && (
+                <AtSign className="size-3 text-muted-foreground" />
+              )}
+              {chat.updated && (
+                <span className="text-[10px] text-muted-foreground">
+                  {formatRelativeTime(chat.updated)}
+                </span>
+              )}
+            </span>
           </span>
         </span>
       </button>

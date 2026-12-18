@@ -1,9 +1,11 @@
 import {
   ArrowUp,
+  AtSign,
   FileText,
   GitBranch,
   Image as ImageIcon,
   Loader2,
+  MessageSquareOff,
   Paperclip,
   Square,
   X,
@@ -44,6 +46,11 @@ interface ChatComposerProps {
   disabled?: boolean;
   disabledReason?: string;
   placeholder?: string;
+  roomReplyMode?: "always" | "mention" | string;
+  noReply?: boolean;
+  forceReply?: boolean;
+  onNoReplyChange?: (value: boolean) => void;
+  onForceReplyChange?: (value: boolean) => void;
   error?: string;
   onError: (msg: string) => void;
   onSend: (opts?: { interrupt?: boolean }) => void;
@@ -64,6 +71,11 @@ export function ChatComposer({
   disabled = false,
   disabledReason,
   placeholder = "Message Jobshop… (Enter to send, Shift+Enter for newline)",
+  roomReplyMode,
+  noReply = false,
+  forceReply = false,
+  onNoReplyChange,
+  onForceReplyChange,
   error,
   onError,
   onSend,
@@ -347,6 +359,42 @@ export function ChatComposer({
                 </div>
               </PopoverContent>
             </Popover>
+
+            {roomReplyMode === "mention" && onForceReplyChange && (
+              <Button
+                type="button"
+                variant={forceReply ? "secondary" : "ghost"}
+                size="sm"
+                disabled={disabled || sending}
+                onClick={() => onForceReplyChange(!forceReply)}
+                className={cn(
+                  "h-7 gap-1 px-2 text-xs",
+                  forceReply ? "text-foreground" : "text-muted-foreground",
+                )}
+                title="Wake the agent even without typing @agent"
+              >
+                <AtSign className="size-3.5" />
+                {forceReply ? "Asking agent" : "Ask agent"}
+              </Button>
+            )}
+
+            {roomReplyMode === "always" && onNoReplyChange && (
+              <Button
+                type="button"
+                variant={noReply ? "secondary" : "ghost"}
+                size="sm"
+                disabled={disabled || sending}
+                onClick={() => onNoReplyChange(!noReply)}
+                className={cn(
+                  "h-7 gap-1 px-2 text-xs",
+                  noReply ? "text-foreground" : "text-muted-foreground",
+                )}
+                title="Post a human-only note without waking the agent"
+              >
+                <MessageSquareOff className="size-3.5" />
+                {noReply ? "Note only" : "Note"}
+              </Button>
+            )}
 
             {dragging && (
               <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">

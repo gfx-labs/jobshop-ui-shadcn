@@ -348,9 +348,14 @@ export interface ChatManageParams {
   action: string;
   id?: string;
   pool?: string;
+  key?: string;
   name?: string;
   text?: string;
   context?: string;
+  reply_mode?: string;
+  parent_session?: string;
+  root_seq?: number;
+  root_message?: string;
 }
 
 export interface Claim {
@@ -448,6 +453,8 @@ export interface DeskAccess {
   default_role?: string;
   users?: Record<string, string>;
   projects?: Record<string, string[]>;
+  tags?: Record<string, string[]>;
+  identities?: Record<string, string[]>;
 }
 
 export interface DeskCommandParams {
@@ -1373,6 +1380,7 @@ export interface SessionNewResult {
 
 export interface SessionPromptParams {
   id: string;
+  sender?: string;
 }
 
 export interface SessionPromptResult {
@@ -1437,6 +1445,8 @@ export interface SessionSendParams {
   interrupt?: boolean;
   context?: string;
   attach?: boolean;
+  no_reply?: boolean;
+  reply?: boolean;
 }
 
 export interface SessionSendResult {
@@ -1896,12 +1906,14 @@ export interface WaitListParams {
 
 export interface Whoami {
   actor: string;
+  user?: string;
   admin: boolean;
   role?: string;
   session?: string;
   project?: string;
   pool?: string;
   projects?: string[];
+  tags?: string[];
 }
 
 export interface WriteKey {

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { SessionEvent } from "./rpc.d.ts";
-import { buildTranscriptRows, holderSession, sessionActivity, turnPhase } from "./session";
+import {
+  buildTranscriptRows,
+  holderSession,
+  senderOf,
+  sessionActivity,
+  turnPhase,
+} from "./session";
 
 function ev(partial: Partial<SessionEvent> & Pick<SessionEvent, "type">): SessionEvent {
   return { session: "s1", ...partial };
@@ -57,6 +63,26 @@ describe("buildTranscriptRows", () => {
     expect(rows[1].tool?.status).toBe("completed");
     expect(rows[1].tool?.output).toBe("ok");
     expect(rows[2].pending?.id).toBe("m-pending");
+  });
+
+  it("shows passive room notes and deduplicates them once delivered in a turn", () => {
+    const rowKeys = new Map<number, string>();
+    const frames: SessionEvent[] = [
+      ev({ type: "note", messages: [{ id: "m-note-1", from: "desk:alice@x", text: "hi bob" }] }),
+      ev({ type: "note", messages: [{ id: "m-note-2", from: "discord:222", text: "hey alice" }] }),
+      ev({
+        seq: 1,
+        type: "turn_start",
+        raw_prompt: "hi bob",
+        messages: [{ id: "m-note-1", from: "desk:alice@x", text: "hi bob" }],
+      }),
+    ];
+    const rows = buildTranscriptRows(frames, [], rowKeys);
+    expect(rows.map((r) => r.type)).toEqual(["note", "turn_start"]);
+    expect(rows[0].messages?.[0].id).toBe("m-note-2");
+    expect(senderOf("desk:alice@x", "alice@x")).toBe("You");
+    expect(senderOf("desk:bob@x", "alice@x")).toBe("bob@x");
+    expect(senderOf("discord:222", "alice@x")).toBe("discord:222");
   });
 });
 

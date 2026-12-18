@@ -7,7 +7,9 @@ import {
   ChevronRight,
   Clock,
   FileText,
+  GitBranch,
   Loader2,
+  MessageSquare,
   Terminal,
   XCircle,
 } from "lucide-react";
@@ -16,7 +18,7 @@ import { Markdown } from "@/components/Markdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { deskClient, type SessionEvent } from "@/lib/client";
+import { deskClient, type ChatSession, type SessionEvent } from "@/lib/client";
 import {
   buildTranscriptRows,
   isShownFrame,
@@ -33,6 +35,12 @@ import { cn } from "@/lib/utils";
 const dataURL = (img: { mime_type: string; data: string }) =>
   `data:${img.mime_type};base64,${img.data}`;
 
+export interface ThreadAnchor {
+  rootSeq?: number;
+  rootMessage?: string;
+  preview: string;
+}
+
 interface TranscriptViewProps {
   sessionId: string;
   frames: SessionEvent[];
@@ -40,8 +48,12 @@ interface TranscriptViewProps {
   phase: TurnPhase | null;
   connection: string;
   streamError?: string;
+  currentUser?: string;
+  threads?: ChatSession[];
   onOlder: (older: SessionEvent[]) => void;
   onJobshopLink?: (kind: "ticket" | "session", id: string) => void;
+  onOpenThread?: (thread: ChatSession) => void;
+  onForkThread?: (anchor: ThreadAnchor) => void;
 }
 
 export function TranscriptView({
@@ -51,8 +63,12 @@ export function TranscriptView({
   phase,
   connection,
   streamError,
+  currentUser,
+  threads = [],
   onOlder,
   onJobshopLink,
+  onOpenThread,
+  onForkThread,
 }: TranscriptViewProps) {
   const rowKeysRef = useRef(new Map<number, string>());
   const prevSessionRef = useRef(sessionId);
@@ -191,7 +207,11 @@ export function TranscriptView({
                 row={row}
                 role={role}
                 isLeadAgent={isLeadAgent}
+                currentUser={currentUser}
+                threads={threads}
                 onJobshopLink={onJobshopLink}
+                onOpenThread={onOpenThread}
+                onForkThread={onForkThread}
               />
             );
           })}
@@ -228,13 +248,27 @@ function TranscriptRowItem({
   row,
   role,
   isLeadAgent,
+  currentUser,
+  threads,
   onJobshopLink,
+  onOpenThread,
+  onForkThread,
 }: {
   row: TranscriptRow;
   role: "human" | "agent" | "controller";
   isLeadAgent: boolean;
+  currentUser?: string;
+  threads: ChatSession[];
   onJobshopLink?: (kind: "ticket" | "session", id: string) => void;
+  onOpenThread?: (thread: ChatSession) => void;
+  onForkThread?: (anchor: ThreadAnchor) => void;
 }) {
+  const threadsFor = (seq?: number, msgId?: string) =>
+    threads.filter(
+      (th) =>
+        (msgId && th.root_message === msgId) ||
+        (seq && seq > 0 && th.root_seq === seq && (!msgId || !th.root_message)),
+    );
   if (row.pending) {
     return (
       <div className="flex justify-end">
@@ -273,26 +307,67 @@ function TranscriptRowItem({
   if (role === "human") {
     const messages = row.messages || [];
     const extra = row.raw_prompt ? rawExtra(row.raw_prompt, row.context) : "";
+    const isNote = row.type === "note";
     return (
-      <div className="flex flex-col items-end gap-1.5">
-        {row.context && <ContextDisclosure label="Attached context" content={row.context} />}
+      <div className="flex flex-col gap-1.5">
+        {row.context && (
+          <div className="flex justify-end">
+            <ContextDisclosure label="Attached context" content={row.context} />
+          </div>
+        )}
         {messages.map((msg) => {
-          const sender = senderOf(msg.from);
+          const sender = senderOf(msg.from, currentUser);
+          const isSelf = sender === "You";
+          const anchoredThreads = threadsFor(row.seq, msg.id);
           return (
             <div
               key={msg.id}
-              className="max-w-[82%] rounded-2xl rounded-tr-sm bg-secondary px-4 py-2.5 text-sm text-secondary-foreground"
+              className={cn("group flex flex-col gap-1", isSelf ? "items-end" : "items-start")}
             >
-              {sender !== "You" && (
-                <div className="mb-1 text-[11px] font-medium text-muted-foreground">{sender}</div>
-              )}
-              {msg.text && <p className="whitespace-pre-wrap break-words">{msg.text}</p>}
+              <div
+                className={cn(
+                  "max-w-[82%] rounded-2xl px-4 py-2.5 text-sm",
+                  isSelf
+                    ? "rounded-tr-sm bg-secondary text-secondary-foreground"
+                    : "rounded-tl-sm border border-border bg-card text-card-foreground",
+                  isNote && "border border-dashed border-border/80 bg-muted/40",
+                )}
+              >
+                {(!isSelf || isNote) && (
+                  <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                    <span>{sender}</span>
+                    {isNote && (
+                      <Badge variant="outline" className="h-4 px-1.5 text-[10px] font-normal">
+                        note
+                      </Badge>
+                    )}
+                  </div>
+                )}
+                {msg.text && <p className="whitespace-pre-wrap break-words">{msg.text}</p>}
+              </div>
+              <ThreadRowBar
+                anchored={anchoredThreads}
+                onOpenThread={onOpenThread}
+                onFork={
+                  onForkThread
+                    ? () =>
+                        onForkThread({
+                          rootSeq: row.seq || undefined,
+                          rootMessage: msg.id,
+                          preview: msg.text || "",
+                        })
+                    : undefined
+                }
+                align={isSelf ? "right" : "left"}
+              />
             </div>
           );
         })}
         {extra && messages.length === 0 && (
-          <div className="max-w-[82%] rounded-2xl rounded-tr-sm bg-secondary px-4 py-2.5 text-sm whitespace-pre-wrap">
-            {extra}
+          <div className="flex justify-end">
+            <div className="max-w-[82%] rounded-2xl rounded-tr-sm bg-secondary px-4 py-2.5 text-sm whitespace-pre-wrap">
+              {extra}
+            </div>
           </div>
         )}
       </div>
@@ -310,8 +385,9 @@ function TranscriptRowItem({
   }
 
   // Agent rows (text, tool, reasoning, image)
+  const agentThreads = row.type === "text" && row.seq ? threadsFor(row.seq) : [];
   return (
-    <div className="flex items-start gap-3">
+    <div className="group flex items-start gap-3">
       <div className="mt-0.5 w-6 shrink-0">
         {isLeadAgent && (
           <div className="flex size-6 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-2xs">
@@ -326,7 +402,23 @@ function TranscriptRowItem({
         {row.type === "tool" && row.tool && <ToolCallCard row={row} />}
 
         {row.type === "text" && row.text && (
-          <Markdown content={row.text} onJobshopLink={onJobshopLink} />
+          <div className="space-y-1">
+            <Markdown content={row.text} onJobshopLink={onJobshopLink} />
+            <ThreadRowBar
+              anchored={agentThreads}
+              onOpenThread={onOpenThread}
+              onFork={
+                onForkThread && row.seq
+                  ? () =>
+                      onForkThread({
+                        rootSeq: row.seq,
+                        preview: (row.text || "").slice(0, 140),
+                      })
+                  : undefined
+              }
+              align="left"
+            />
+          </div>
         )}
 
         {row.type === "image" && row.images && row.images.length > 0 && (
@@ -342,6 +434,54 @@ function TranscriptRowItem({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function ThreadRowBar({
+  anchored,
+  onOpenThread,
+  onFork,
+  align,
+}: {
+  anchored: ChatSession[];
+  onOpenThread?: (thread: ChatSession) => void;
+  onFork?: () => void;
+  align: "left" | "right";
+}) {
+  if (anchored.length === 0 && !onFork) return null;
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center gap-1.5",
+        align === "right" ? "justify-end" : "justify-start",
+      )}
+    >
+      {anchored.map((th) => (
+        <button
+          key={th.id}
+          type="button"
+          onClick={() => onOpenThread?.(th)}
+          className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
+        >
+          <MessageSquare className="size-3 text-muted-foreground" />
+          <span className="max-w-[180px] truncate">{th.title || "Thread"}</span>
+        </button>
+      ))}
+      {onFork && (
+        <button
+          type="button"
+          onClick={onFork}
+          className={cn(
+            "inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground",
+            anchored.length === 0 ? "opacity-0 focus:opacity-100 group-hover:opacity-100" : "",
+          )}
+          title="Fork a thread from this message"
+        >
+          <GitBranch className="size-3" />
+          Thread
+        </button>
+      )}
     </div>
   );
 }

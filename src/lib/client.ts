@@ -35,15 +35,23 @@ export interface DeskWhoami {
   user?: string;
   role?: "viewer" | "operator" | "admin" | string;
   projects?: string[];
+  tags?: string[];
 }
 
 export interface ChatSession {
   id: string;
   key: string;
+  pool?: string;
   title?: string;
   alive: boolean;
   state: "working" | "idle" | "suspended" | "archived" | string;
   named?: boolean;
+  room?: boolean;
+  reply_mode?: "always" | "mention" | string;
+  parent_session?: string;
+  root_seq?: number;
+  root_message?: string;
+  thread_count?: number;
   updated: string;
 }
 
@@ -76,6 +84,8 @@ export interface ChatSendBody {
   key?: string;
   text: string;
   interrupt?: boolean;
+  no_reply?: boolean;
+  reply?: boolean;
   refs?: string[];
   attachments?: AttachmentContent[];
 }

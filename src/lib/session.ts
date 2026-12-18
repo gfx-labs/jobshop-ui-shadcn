@@ -12,7 +12,7 @@ export type TranscriptRow = SessionEvent & {
   pending?: PendingMessage;
 };
 
-const SHOWN_TYPES = new Set(["turn_start", "text", "tool", "image", "reasoning"]);
+const SHOWN_TYPES = new Set(["turn_start", "note", "text", "tool", "image", "reasoning"]);
 
 export function isShownFrame(frame: SessionEvent): boolean {
   return SHOWN_TYPES.has(frame.type) || !!frame.error;
@@ -20,6 +20,7 @@ export function isShownFrame(frame: SessionEvent): boolean {
 
 // Coalesces streamed text/reasoning chunks into stable rows and updates tool
 // call rows in place while preserving keys across prepended history pages.
+// Passive `note` frames are deduplicated against delivered `turn_start` messages.
 export function buildTranscriptRows(
   frames: SessionEvent[],
   pending: PendingMessage[],
@@ -27,11 +28,28 @@ export function buildTranscriptRows(
 ): TranscriptRow[] {
   const out: TranscriptRow[] = [];
   const tools = new Map<string, TranscriptRow>();
-  const delivered = new Set(frames.flatMap((frame) => (frame.messages || []).map((m) => m.id)));
+  const delivered = new Set(
+    frames
+      .filter((frame) => frame.type !== "note")
+      .flatMap((frame) => (frame.messages || []).map((m) => m.id)),
+  );
+  const seenNotes = new Set<string>();
   let textRow: TranscriptRow | undefined;
   let reasoningRow: TranscriptRow | undefined;
 
   for (const frame of frames) {
+    if (frame.type === "note") {
+      const msgs = (frame.messages || []).filter((m) => {
+        if (delivered.has(m.id) || seenNotes.has(m.id)) return false;
+        seenNotes.add(m.id);
+        return true;
+      });
+      if (msgs.length === 0) continue;
+      textRow = undefined;
+      reasoningRow = undefined;
+      out.push({ ...frame, messages: msgs, key: `note-${msgs[0].id}` });
+      continue;
+    }
     if (frame.type === "text" && textRow) {
       textRow.text = (textRow.text || "") + (frame.text || "");
       if (frame.seq) {
@@ -81,7 +99,7 @@ export function buildTranscriptRows(
   }
 
   for (const msg of pending) {
-    if (!delivered.has(msg.id)) {
+    if (!delivered.has(msg.id) && !seenNotes.has(msg.id)) {
       out.push({ session: "", type: "pending", key: msg.id, pending: msg });
     }
   }
@@ -136,15 +154,21 @@ export function turnLabel(phase: TurnPhase): string {
 export type MessageRole = "human" | "agent" | "controller";
 
 export function roleOf(row: TranscriptRow): MessageRole {
-  if (row.pending) return "human";
+  if (row.pending || row.type === "note") return "human";
   if (row.type === "turn_start") {
     return row.raw_prompt && row.messages?.length ? "human" : "controller";
   }
   return "agent";
 }
 
-export function senderOf(from: string): string {
-  return !from || from === "admin" || from.startsWith("desk:") ? "You" : from;
+export function senderOf(from: string, currentUser?: string): string {
+  if (!from) return "You";
+  if (from === "admin") return currentUser ? "admin" : "You";
+  if (from.startsWith("desk:")) {
+    const user = from.slice(5);
+    return currentUser && user === currentUser ? "You" : user || "You";
+  }
+  return currentUser && from === currentUser ? "You" : from;
 }
 
 export function rawExtra(raw: string, context?: string): string {

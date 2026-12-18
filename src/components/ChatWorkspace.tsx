@@ -1,18 +1,23 @@
 import {
   Archive,
+  AtSign,
   Bell,
   Check,
+  ChevronRight,
   Copy,
+  GitBranch,
+  Hash,
   Menu,
+  MessageSquare,
   MessageSquarePlus,
   MoreHorizontal,
   Pencil,
   Sparkles,
   Workflow,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChatComposer } from "@/components/ChatComposer";
-import { TranscriptView } from "@/components/TranscriptView";
+import { TranscriptView, type ThreadAnchor } from "@/components/TranscriptView";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -60,7 +65,7 @@ export function ChatWorkspace({
   onWatchSession,
   onOpenMobileSidebar,
 }: ChatWorkspaceProps) {
-  const { writable, chatPool, attention, runs, refresh } = useDeskLive();
+  const { whoami, writable, chatPool, chats, attention, runs, refresh } = useDeskLive();
 
   const sessionId = activeChat?.id ?? watchedSessionId;
   const { frames, connection, error: streamError, prepend } = useSessionFrames(sessionId);
@@ -72,10 +77,30 @@ export function ChatWorkspace({
   const [error, setError] = useState("");
   const [pending, setPending] = useState<PendingMessage[]>([]);
   const [copiedId, setCopiedId] = useState(false);
+  const [noReply, setNoReply] = useState(false);
+  const [forceReply, setForceReply] = useState(false);
 
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
+  const [forkAnchor, setForkAnchor] = useState<ThreadAnchor | null>(null);
+  const [forkTitle, setForkTitle] = useState("");
+  const [forkText, setForkText] = useState("");
   const [managing, setManaging] = useState(false);
+
+  const childThreads = useMemo(
+    () =>
+      activeChat
+        ? chats.filter((c) => c.parent_session === activeChat.id && c.state !== "archived")
+        : [],
+    [chats, activeChat],
+  );
+  const parentRoom = useMemo(
+    () =>
+      activeChat?.parent_session
+        ? (chats.find((c) => c.id === activeChat.parent_session) ?? null)
+        : null,
+    [chats, activeChat],
+  );
 
   // Reset composer transient state when switching sessions.
   useEffect(() => {
@@ -83,6 +108,8 @@ export function ChatWorkspace({
     setError("");
     setSending(false);
     setCopiedId(false);
+    setNoReply(false);
+    setForceReply(false);
   }, [sessionId]);
 
   // Revoke object URLs on unmount.
@@ -170,11 +197,15 @@ export function ChatWorkspace({
         key: activeChat?.key || undefined,
         text: trimmed,
         interrupt: opts.interrupt,
+        no_reply: activeChat?.room && activeChat.reply_mode !== "mention" ? noReply : undefined,
+        reply: activeChat?.room && activeChat.reply_mode === "mention" ? forceReply : undefined,
         refs: currentRefs.length > 0 ? currentRefs : undefined,
         attachments: encoded,
       });
 
       revokeAttachments(currentAttachments);
+      setNoReply(false);
+      setForceReply(false);
       setPending((prev) =>
         prev.map((m) =>
           m.id === tempId ? { ...m, id: res.message?.id || tempId, state: "sending" } : m,
@@ -224,6 +255,60 @@ export function ChatWorkspace({
     try {
       await deskClient.manageChat({ action: "archive", id: activeChat.id });
       await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setManaging(false);
+    }
+  }
+
+  async function handleToggleReplyMode() {
+    if (!activeChat?.room || !writable) return;
+    const next = activeChat.reply_mode === "mention" ? "always" : "mention";
+    setManaging(true);
+    try {
+      await deskClient.manageChat({ action: "mode", id: activeChat.id, reply_mode: next });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setManaging(false);
+    }
+  }
+
+  async function handleCreateThread() {
+    if (!activeChat || !forkAnchor || !forkText.trim()) return;
+    setManaging(true);
+    setError("");
+    try {
+      const info = await deskClient.manageChat({
+        action: "thread",
+        parent_session: activeChat.id,
+        root_seq: forkAnchor.rootSeq,
+        root_message: forkAnchor.rootMessage,
+        name: forkTitle.trim() || undefined,
+        text: forkText.trim(),
+      });
+      const fields = info.ticket?.fields as
+        | { key?: string; parent_session?: string; root_seq?: number; root_message?: string }
+        | undefined;
+      const created: ChatSession = {
+        id: info.id,
+        key: fields?.key || `thread:${activeChat.id}`,
+        pool: info.ticket?.pool || activeChat.pool,
+        title: info.display_name || forkTitle.trim() || forkText.trim().slice(0, 60),
+        alive: info.alive,
+        state: info.busy ? "working" : "idle",
+        parent_session: fields?.parent_session || activeChat.id,
+        root_seq: fields?.root_seq ?? forkAnchor.rootSeq,
+        root_message: fields?.root_message ?? forkAnchor.rootMessage,
+        updated: info.ticket?.updated_at || new Date().toISOString(),
+      };
+      setForkAnchor(null);
+      setForkTitle("");
+      setForkText("");
+      onSelectChat(created);
+      void refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -423,6 +508,23 @@ export function ChatWorkspace({
           >
             <Menu className="size-4" />
           </Button>
+          {parentRoom && (
+            <>
+              <button
+                type="button"
+                onClick={() => onSelectChat(parentRoom)}
+                className="inline-flex cursor-pointer items-center gap-1 truncate rounded px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <Hash className="size-3 shrink-0" />
+                <span className="max-w-[140px] truncate">{parentRoom.title || parentRoom.id}</span>
+              </button>
+              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+            </>
+          )}
+          {activeChat?.room && <Hash className="size-4 shrink-0 text-muted-foreground" />}
+          {activeChat?.parent_session && (
+            <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
+          )}
           <h2 className="truncate text-sm font-semibold tracking-tight">{title}</h2>
           <Badge variant={stateBadgeVariant} className="gap-1 text-[11px]">
             {activity === "working" && (
@@ -430,6 +532,29 @@ export function ChatWorkspace({
             )}
             {isReadOnlyWatch ? "session" : activity}
           </Badge>
+          {activeChat?.room && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={!writable || managing}
+              onClick={() => void handleToggleReplyMode()}
+              className="hidden h-5.5 gap-1 px-2 text-[11px] sm:inline-flex"
+              title="Toggle room agent reply mode (Always vs @Mention only)"
+            >
+              {activeChat.reply_mode === "mention" ? (
+                <>
+                  <AtSign className="size-3" />
+                  Mention only
+                </>
+              ) : (
+                <>
+                  <MessageSquare className="size-3" />
+                  Always reply
+                </>
+              )}
+            </Button>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -496,8 +621,20 @@ export function ChatWorkspace({
         phase={phase}
         connection={connection}
         streamError={streamError}
+        currentUser={whoami?.user}
+        threads={childThreads}
         onOlder={prepend}
         onJobshopLink={handleJobshopLink}
+        onOpenThread={onSelectChat}
+        onForkThread={
+          activeChat && writable && !isArchived
+            ? (anchor) => {
+                setForkAnchor(anchor);
+                setForkTitle("");
+                setForkText("");
+              }
+            : undefined
+        }
       />
 
       <ChatComposer
@@ -518,12 +655,69 @@ export function ChatWorkspace({
               ? "This chat is archived. Start a new chat to continue."
               : undefined
         }
-        placeholder={isReadOnlyWatch ? "Send to attached session (requires rw attach)…" : undefined}
+        placeholder={
+          isReadOnlyWatch
+            ? "Send to attached session (requires rw attach)…"
+            : activeChat?.room && activeChat.reply_mode === "mention"
+              ? forceReply
+                ? "Message room (will wake agent)…"
+                : "Message room… (mention @agent or enable Ask agent to wake)"
+              : activeChat?.room && noReply
+                ? "Post a human-only note to this room…"
+                : undefined
+        }
+        roomReplyMode={activeChat?.room ? activeChat.reply_mode || "always" : undefined}
+        noReply={noReply}
+        forceReply={forceReply}
+        onNoReplyChange={setNoReply}
+        onForceReplyChange={setForceReply}
         error={error}
         onError={setError}
         onSend={handleSend}
         onStop={handleStop}
       />
+
+      <Dialog open={!!forkAnchor} onOpenChange={(open) => !open && setForkAnchor(null)}>
+        <DialogContent>
+          <DialogTitle>Start thread</DialogTitle>
+          <DialogDescription>
+            Fork an independent thread anchored to this message. Recent room context is seeded
+            automatically.
+          </DialogDescription>
+          {forkAnchor?.preview && (
+            <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground line-clamp-3">
+              {forkAnchor.preview}
+            </div>
+          )}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleCreateThread();
+            }}
+            className="space-y-3"
+          >
+            <Input
+              value={forkTitle}
+              onChange={(e) => setForkTitle(e.target.value)}
+              placeholder="Thread title (optional)"
+            />
+            <Input
+              value={forkText}
+              onChange={(e) => setForkText(e.target.value)}
+              placeholder="First message in this thread…"
+              autoFocus
+            />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setForkAnchor(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={managing || !forkText.trim()}>
+                Start thread
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
         <DialogContent>
