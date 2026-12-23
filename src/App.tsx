@@ -56,6 +56,7 @@ function DeskShell() {
   const [route, setRoute] = useState<RouteState>(readRouteFromURL);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [createRoomOpen, setCreateRoomOpen] = useState(false);
   const [draftRefs, setDraftRefs] = useState<string[]>([]);
 
   const updateRoute = useCallback((updater: (prev: RouteState) => RouteState) => {
@@ -182,6 +183,9 @@ function DeskShell() {
           onSelectView={(view) => updateRoute((prev) => ({ ...prev, view }))}
           onNewChat={handleNewChat}
           onSelectChat={handleSelectChat}
+          onOpenAttentionItem={handleOpenAttentionItem}
+          roomDialogOpen={createRoomOpen}
+          onRoomDialogOpenChange={setCreateRoomOpen}
           resolvedTheme={resolved}
           theme={theme}
           onToggleTheme={toggle}
@@ -199,6 +203,11 @@ function DeskShell() {
             onSelectView={(view) => updateRoute((prev) => ({ ...prev, view }))}
             onNewChat={handleNewChat}
             onSelectChat={handleSelectChat}
+            onOpenAttentionItem={handleOpenAttentionItem}
+            onOpenCreateRoom={() => {
+              setMobileSidebarOpen(false);
+              setCreateRoomOpen(true);
+            }}
             resolvedTheme={resolved}
             theme={theme}
             onToggleTheme={toggle}
@@ -216,6 +225,7 @@ function DeskShell() {
             draftRefs={draftRefs}
             onDraftRefsChange={setDraftRefs}
             onSelectChat={handleSelectChat}
+            onOpenCreateRoom={() => setCreateRoomOpen(true)}
             onOpenAttentionItem={handleOpenAttentionItem}
             onOpenAttentionQueue={() => updateRoute((prev) => ({ ...prev, view: "attention" }))}
             onOpenWork={() => updateRoute((prev) => ({ ...prev, view: "work" }))}

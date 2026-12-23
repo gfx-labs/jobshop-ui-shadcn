@@ -2,12 +2,14 @@ import {
   AlertCircle,
   ArrowDown,
   Bot,
+  Braces,
   Brain,
   CheckCircle2,
   ChevronRight,
   Clock,
   FileText,
   GitBranch,
+  Info,
   Loader2,
   MessageSquare,
   Terminal,
@@ -49,6 +51,7 @@ interface TranscriptViewProps {
   connection: string;
   streamError?: string;
   currentUser?: string;
+  agentName?: string;
   threads?: ChatSession[];
   onOlder: (older: SessionEvent[]) => void;
   onJobshopLink?: (kind: "ticket" | "session", id: string) => void;
@@ -64,6 +67,7 @@ export function TranscriptView({
   connection,
   streamError,
   currentUser,
+  agentName = "agent",
   threads = [],
   onOlder,
   onJobshopLink,
@@ -160,7 +164,7 @@ export function TranscriptView({
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto px-4 py-6 sm:px-6"
       >
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5">
           {/* History loader */}
           <div className="flex items-center justify-center pb-2">
             {historyError ? (
@@ -201,18 +205,21 @@ export function TranscriptView({
             const role = roleOf(row);
             const prev = rows[idx - 1];
             const isLeadAgent = role === "agent" && (!prev || roleOf(prev) !== "agent");
+            const isTurnBreak = idx > 0 && (role === "human" || isLeadAgent);
             return (
-              <TranscriptRowItem
-                key={row.key}
-                row={row}
-                role={role}
-                isLeadAgent={isLeadAgent}
-                currentUser={currentUser}
-                threads={threads}
-                onJobshopLink={onJobshopLink}
-                onOpenThread={onOpenThread}
-                onForkThread={onForkThread}
-              />
+              <div key={row.key} className={isTurnBreak ? "pt-3" : undefined}>
+                <TranscriptRowItem
+                  row={row}
+                  role={role}
+                  isLeadAgent={isLeadAgent}
+                  currentUser={currentUser}
+                  agentName={agentName}
+                  threads={threads}
+                  onJobshopLink={onJobshopLink}
+                  onOpenThread={onOpenThread}
+                  onForkThread={onForkThread}
+                />
+              </div>
             );
           })}
 
@@ -249,6 +256,7 @@ function TranscriptRowItem({
   role,
   isLeadAgent,
   currentUser,
+  agentName,
   threads,
   onJobshopLink,
   onOpenThread,
@@ -258,6 +266,7 @@ function TranscriptRowItem({
   role: "human" | "agent" | "controller";
   isLeadAgent: boolean;
   currentUser?: string;
+  agentName: string;
   threads: ChatSession[];
   onJobshopLink?: (kind: "ticket" | "session", id: string) => void;
   onOpenThread?: (thread: ChatSession) => void;
@@ -308,13 +317,9 @@ function TranscriptRowItem({
     const messages = row.messages || [];
     const extra = row.raw_prompt ? rawExtra(row.raw_prompt, row.context) : "";
     const isNote = row.type === "note";
+    const alignDebugRight = messages.every((m) => senderOf(m.from, currentUser) === "You");
     return (
       <div className="flex flex-col gap-1.5">
-        {row.context && (
-          <div className="flex justify-end">
-            <ContextDisclosure label="Attached context" content={row.context} />
-          </div>
-        )}
         {messages.map((msg) => {
           const sender = senderOf(msg.from, currentUser);
           const isSelf = sender === "You";
@@ -326,7 +331,7 @@ function TranscriptRowItem({
             >
               <div
                 className={cn(
-                  "max-w-[82%] rounded-2xl px-4 py-2.5 text-sm",
+                  "max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed",
                   isSelf
                     ? "rounded-tr-sm bg-secondary text-secondary-foreground"
                     : "rounded-tl-sm border border-border bg-card text-card-foreground",
@@ -384,6 +389,31 @@ function TranscriptRowItem({
             </div>
           </div>
         )}
+        {(row.context || (extra && messages.length > 0)) && (
+          <div
+            className={cn(
+              "flex flex-wrap items-start gap-1",
+              alignDebugRight ? "justify-end" : "justify-start",
+            )}
+          >
+            {row.context && (
+              <DebugIconDisclosure
+                icon="context"
+                label="Attached context"
+                content={row.context}
+                align={alignDebugRight ? "right" : "left"}
+              />
+            )}
+            {extra && messages.length > 0 && (
+              <DebugIconDisclosure
+                icon="prompt"
+                label="Raw model prompt"
+                content={extra}
+                align={alignDebugRight ? "right" : "left"}
+              />
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -392,8 +422,8 @@ function TranscriptRowItem({
     const body = row.context || row.raw_prompt || row.text || "";
     if (!body) return null;
     return (
-      <div className="flex justify-center py-0.5">
-        <ContextDisclosure label="Controller prompt" content={body} />
+      <div className="flex justify-start pl-9">
+        <DebugIconDisclosure icon="context" label="Controller prompt" content={body} align="left" />
       </div>
     );
   }
@@ -410,13 +440,16 @@ function TranscriptRowItem({
         )}
       </div>
 
-      <div className="min-w-0 flex-1 space-y-2">
+      <div className="min-w-0 flex-1 space-y-1.5">
+        {isLeadAgent && (
+          <div className="text-xs font-semibold tracking-tight text-foreground/85">{agentName}</div>
+        )}
         {row.type === "reasoning" && row.text && <ReasoningDisclosure text={row.text} />}
 
         {row.type === "tool" && row.tool && <ToolCallCard row={row} />}
 
         {row.type === "text" && row.text && (
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <Markdown content={row.text} onJobshopLink={onJobshopLink} />
             <ThreadRowBar
               anchored={agentThreads}
@@ -500,14 +533,37 @@ function ThreadRowBar({
   );
 }
 
-function ContextDisclosure({ label, content }: { label: string; content: string }) {
+function DebugIconDisclosure({
+  icon,
+  label,
+  content,
+  align,
+}: {
+  icon: "context" | "prompt";
+  label: string;
+  content: string;
+  align: "left" | "right";
+}) {
   const [open, setOpen] = useState(false);
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="w-full max-w-xl">
-      <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
-        <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
-        {label}
-      </CollapsibleTrigger>
+    <Collapsible open={open} onOpenChange={setOpen} className={cn(open && "w-full max-w-2xl")}>
+      <div className={cn("flex", align === "right" ? "justify-end" : "justify-start")}>
+        <CollapsibleTrigger
+          title={label}
+          aria-label={label}
+          className={cn(
+            "inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-all hover:bg-muted hover:text-foreground",
+            open ? "bg-muted/70 text-foreground opacity-100" : "opacity-45 hover:opacity-100",
+          )}
+        >
+          {icon === "prompt" ? (
+            <Braces className="size-3 shrink-0" />
+          ) : (
+            <Info className="size-3 shrink-0" />
+          )}
+          {open && <span className="font-medium">{label}</span>}
+        </CollapsibleTrigger>
+      </div>
       <CollapsibleContent className="mt-1.5 rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap break-words text-muted-foreground">
         {content}
       </CollapsibleContent>
@@ -519,9 +575,9 @@ function ReasoningDisclosure({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
-        <Brain className="size-3.5" />
-        <span>Thinking</span>
+      <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] text-muted-foreground/75 transition-colors hover:bg-muted hover:text-foreground">
+        <Brain className="size-3" />
+        <span>Thought</span>
         <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
       </CollapsibleTrigger>
       <CollapsibleContent className="mt-1 rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs whitespace-pre-wrap break-words text-muted-foreground">
@@ -542,34 +598,47 @@ function ToolCallCard({ row }: { row: TranscriptRow }) {
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <div className="rounded-lg border border-border bg-card/60 text-xs">
+      <div
+        className={cn(
+          "text-xs transition-colors",
+          open
+            ? "rounded-lg border border-border bg-card/70"
+            : "inline-block max-w-full rounded-full border border-border/70 bg-muted/35",
+        )}
+      >
         <CollapsibleTrigger
           disabled={!hasDetail}
           className={cn(
-            "flex w-full items-center gap-2 px-3 py-2 text-left transition-colors",
-            hasDetail && "cursor-pointer hover:bg-muted/50",
+            "flex items-center gap-1.5 text-left transition-colors",
+            open ? "w-full px-3 py-2" : "max-w-full px-2.5 py-1",
+            hasDetail && "cursor-pointer hover:text-foreground",
           )}
         >
           {isRunning ? (
-            <Loader2 className="size-3.5 shrink-0 animate-spin text-sky-500" />
+            <Loader2 className="size-3 shrink-0 animate-spin text-sky-500" />
           ) : isFailed ? (
-            <XCircle className="size-3.5 shrink-0 text-destructive" />
+            <XCircle className="size-3 shrink-0 text-destructive" />
           ) : (
-            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" />
+            <CheckCircle2 className="size-3 shrink-0 text-emerald-500" />
           )}
-          <Terminal className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+          <Terminal className="size-3 shrink-0 text-muted-foreground" />
+          <span
+            className={cn(
+              "min-w-0 truncate font-medium",
+              open ? "flex-1 text-foreground" : "text-muted-foreground",
+            )}
+          >
             {tool.intent || tool.title || "Tool call"}
           </span>
           {tool.target && (
-            <span className="hidden max-w-[180px] truncate font-mono text-[11px] text-muted-foreground sm:inline">
+            <span className="hidden max-w-[180px] truncate font-mono text-[11px] text-muted-foreground/80 sm:inline">
               {tool.target}
             </span>
           )}
           {hasDetail && (
             <ChevronRight
               className={cn(
-                "size-3.5 shrink-0 text-muted-foreground transition-transform",
+                "size-3 shrink-0 text-muted-foreground/70 transition-transform",
                 open && "rotate-90",
               )}
             />

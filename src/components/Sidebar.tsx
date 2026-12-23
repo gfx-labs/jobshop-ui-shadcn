@@ -1,10 +1,12 @@
 import {
+  AlertCircle,
   Archive,
   AtSign,
   Bell,
   ChevronRight,
   CornerDownRight,
   Hash,
+  LayoutGrid,
   Loader2,
   MessageSquare,
   MessageSquarePlus,
@@ -35,7 +37,7 @@ import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDeskLive } from "@/hooks/useDeskLive";
 import type { Theme } from "@/hooks/useTheme";
-import { deskClient, type ChatSession } from "@/lib/client";
+import { deskClient, type AttentionItem, type ChatSession } from "@/lib/client";
 import { cn, formatRelativeTime } from "@/lib/utils";
 
 export type NavView = "chat" | "attention" | "work";
@@ -48,6 +50,10 @@ interface SidebarProps {
   onSelectView: (view: NavView) => void;
   onNewChat: () => void;
   onSelectChat: (chat: ChatSession) => void;
+  onOpenAttentionItem?: (item: AttentionItem) => Promise<void>;
+  roomDialogOpen?: boolean;
+  onRoomDialogOpenChange?: (open: boolean) => void;
+  onOpenCreateRoom?: () => void;
   resolvedTheme: "light" | "dark";
   theme: Theme;
   onToggleTheme: () => void;
@@ -77,6 +83,10 @@ export function Sidebar({
   onSelectView,
   onNewChat,
   onSelectChat,
+  onOpenAttentionItem,
+  roomDialogOpen,
+  onRoomDialogOpenChange,
+  onOpenCreateRoom,
   resolvedTheme,
   onToggleTheme,
   onCloseMobile,
@@ -98,7 +108,17 @@ export function Sidebar({
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<ChatSession | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const [roomOpen, setRoomOpen] = useState(false);
+  const [localRoomOpen, setLocalRoomOpen] = useState(false);
+  const roomOpen = roomDialogOpen ?? localRoomOpen;
+  const setRoomOpen = (open: boolean) => {
+    if (onRoomDialogOpenChange) onRoomDialogOpenChange(open);
+    else setLocalRoomOpen(open);
+  };
+  const openCreateRoom = () => {
+    setRoomError("");
+    if (onOpenCreateRoom) onOpenCreateRoom();
+    else setRoomOpen(true);
+  };
   const [roomName, setRoomName] = useState("");
   const [roomPool, setRoomPool] = useState("");
   const [roomMode, setRoomMode] = useState<"always" | "mention">("mention");
@@ -262,12 +282,33 @@ export function Sidebar({
         <div className="mt-3 flex flex-col items-center gap-1.5">
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="default" size="icon-sm" onClick={onNewChat} aria-label="New chat">
-                <MessageSquarePlus className="size-4" />
+              <Button
+                variant={view === "chat" && !activeChatId ? "secondary" : "ghost"}
+                size="icon-sm"
+                onClick={onNewChat}
+                aria-label="Overview & rooms"
+              >
+                <LayoutGrid className="size-4" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="right">New chat (⌘K)</TooltipContent>
+            <TooltipContent side="right">Overview &amp; rooms (⌘K)</TooltipContent>
           </Tooltip>
+
+          {admin && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={openCreateRoom}
+                  aria-label="New room"
+                >
+                  <Hash className="size-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="right">New room</TooltipContent>
+            </Tooltip>
+          )}
 
           <Tooltip>
             <TooltipTrigger asChild>
@@ -276,7 +317,7 @@ export function Sidebar({
                 size="icon-sm"
                 className="relative"
                 onClick={() => onSelectView("attention")}
-                aria-label="Attention"
+                aria-label="Escalations"
               >
                 <Bell className="size-4" />
                 {attention.length > 0 && (
@@ -286,7 +327,7 @@ export function Sidebar({
                 )}
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="right">Attention ({attention.length})</TooltipContent>
+            <TooltipContent side="right">Escalations ({attention.length})</TooltipContent>
           </Tooltip>
 
           <Tooltip>
@@ -375,47 +416,26 @@ export function Sidebar({
         )}
       </div>
 
-      {/* Primary actions */}
+      {/* Primary workspace navigation */}
       <div className="space-y-2 p-3 pb-2">
-        <div className="flex gap-1.5">
-          <Button
-            className="flex-1 justify-between"
-            size="sm"
+        <nav className="grid grid-cols-3 gap-1" aria-label="Workspace views">
+          <button
+            type="button"
             onClick={() => {
               onNewChat();
               onCloseMobile?.();
             }}
+            className={cn(
+              "flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
+              view === "chat" && !activeChatId
+                ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+            )}
           >
-            <span className="flex items-center gap-2">
-              <MessageSquarePlus className="size-4" />
-              New chat
-            </span>
-            <kbd className="rounded bg-primary-foreground/15 px-1.5 py-0.5 font-mono text-[10px]">
-              ⌘K
-            </kbd>
-          </Button>
-          {admin && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="icon-sm"
-                  className="h-8 w-8 shrink-0"
-                  onClick={() => {
-                    setRoomError("");
-                    setRoomOpen(true);
-                  }}
-                  aria-label="New room"
-                >
-                  <Hash className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">New room</TooltipContent>
-            </Tooltip>
-          )}
-        </div>
+            <LayoutGrid className="size-3.5 shrink-0" />
+            <span className="truncate">Home</span>
+          </button>
 
-        <nav className="grid grid-cols-2 gap-1" aria-label="Workspace views">
           <button
             type="button"
             onClick={() => {
@@ -423,18 +443,16 @@ export function Sidebar({
               onCloseMobile?.();
             }}
             className={cn(
-              "flex items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
+              "flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
               view === "attention"
                 ? "bg-sidebar-accent text-sidebar-accent-foreground"
                 : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
             )}
           >
-            <span className="flex items-center gap-1.5">
-              <Bell className="size-3.5" />
-              Attention
-            </span>
+            <Bell className={cn("size-3.5 shrink-0", attention.length > 0 && "text-amber-500")} />
+            <span className="truncate">Queue</span>
             {attention.length > 0 && (
-              <Badge variant="warning" className="h-4 px-1.5 text-[10px]">
+              <Badge variant="warning" className="h-4 px-1 text-[10px]">
                 {attention.length}
               </Badge>
             )}
@@ -447,49 +465,79 @@ export function Sidebar({
               onCloseMobile?.();
             }}
             className={cn(
-              "flex items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
+              "flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
               view === "work"
                 ? "bg-sidebar-accent text-sidebar-accent-foreground"
                 : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
             )}
           >
-            <span className="flex items-center gap-1.5">
-              <Workflow className="size-3.5" />
-              Work
-            </span>
+            <Workflow className="size-3.5 shrink-0" />
+            <span className="truncate">Work</span>
             {runs.length > 0 && (
               <span className="font-mono text-[10px] text-muted-foreground">{runs.length}</span>
             )}
           </button>
         </nav>
 
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter rooms & chats…"
-            className="h-7.5 pl-8 text-xs"
-          />
+        <div className="flex items-center gap-1.5">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter rooms & chats…"
+              className="h-7.5 pl-8 text-xs"
+            />
+          </div>
+          {admin && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  className="h-7.5 w-7.5 shrink-0"
+                  onClick={openCreateRoom}
+                  aria-label="New room"
+                >
+                  <Plus className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">New room</TooltipContent>
+            </Tooltip>
+          )}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="outline"
+                size="icon-sm"
+                className="h-7.5 w-7.5 shrink-0"
+                onClick={() => {
+                  onNewChat();
+                  onCloseMobile?.();
+                }}
+                aria-label="New chat"
+              >
+                <MessageSquarePlus className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">New chat (⌘K)</TooltipContent>
+          </Tooltip>
         </div>
       </div>
 
-      {/* Scrollable rooms & chats */}
+      {/* Scrollable rooms, escalations & chats */}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
         {/* Rooms with nested threads */}
         {(grouped.rooms.length > 0 || admin) && (
-          <div className="mb-2.5">
+          <div className="mb-3">
             <div className="flex items-center justify-between px-2 py-1">
               <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                Rooms
+                Rooms{grouped.rooms.length > 0 ? ` · ${grouped.rooms.length}` : ""}
               </span>
               {admin && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setRoomError("");
-                    setRoomOpen(true);
-                  }}
+                  onClick={openCreateRoom}
                   className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
                   aria-label="Create room"
                   title="Create room"
@@ -554,6 +602,70 @@ export function Sidebar({
           </div>
         )}
 
+        {/* Live escalations (attention items + open escalation chats) */}
+        {(attention.length > 0 || grouped.escalated.length > 0) && (
+          <div className="mb-3">
+            <div className="flex items-center justify-between px-2 py-1">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                Escalations · {attention.length + grouped.escalated.length}
+              </span>
+              {attention.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectView("attention");
+                    onCloseMobile?.();
+                  }}
+                  className="text-[10px] font-medium text-muted-foreground hover:text-foreground"
+                >
+                  All
+                </button>
+              )}
+            </div>
+            <div className="space-y-0.5">
+              {attention.slice(0, 5).map((item) => (
+                <button
+                  key={`${item.kind}:${item.id || item.title}`}
+                  type="button"
+                  onClick={() => {
+                    if (onOpenAttentionItem) {
+                      void onOpenAttentionItem(item);
+                    } else {
+                      onSelectView("attention");
+                    }
+                    onCloseMobile?.();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-sidebar-foreground transition-colors hover:bg-sidebar-accent/60"
+                  title={item.summary || item.title}
+                >
+                  <AlertCircle className="size-3.5 shrink-0 text-amber-500" />
+                  <span className="min-w-0 flex-1 truncate font-medium">
+                    {item.ref ? `${item.ref} · ${item.title}` : item.title}
+                  </span>
+                </button>
+              ))}
+              {grouped.escalated.map((chat) => (
+                <ChatRow
+                  key={chat.id}
+                  chat={chat}
+                  active={view === "chat" && activeChatId === chat.id}
+                  writable={writable}
+                  busy={busy}
+                  onSelect={() => {
+                    onSelectChat(chat);
+                    onCloseMobile?.();
+                  }}
+                  onRename={() => {
+                    setRenameTarget(chat);
+                    setRenameValue(chatLabel(chat));
+                  }}
+                  onArchive={() => void handleArchive(chat)}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
         {grouped.working.length > 0 && (
           <ChatGroup
             label="Working"
@@ -574,12 +686,12 @@ export function Sidebar({
         )}
 
         <ChatGroup
-          label="Chats"
+          label="Direct chats"
           chats={grouped.regular}
           activeChatId={view === "chat" ? activeChatId : null}
           writable={writable}
           busy={busy}
-          emptyText={search ? "No matching chats" : "No chats yet"}
+          emptyText={search ? "No matching chats" : "No direct chats yet"}
           onSelect={(c) => {
             onSelectChat(c);
             onCloseMobile?.();
@@ -590,25 +702,6 @@ export function Sidebar({
           }}
           onArchive={handleArchive}
         />
-
-        {grouped.escalated.length > 0 && (
-          <ChatGroup
-            label="Escalations"
-            chats={grouped.escalated}
-            activeChatId={view === "chat" ? activeChatId : null}
-            writable={writable}
-            busy={busy}
-            onSelect={(c) => {
-              onSelectChat(c);
-              onCloseMobile?.();
-            }}
-            onRename={(c) => {
-              setRenameTarget(c);
-              setRenameValue(chatLabel(c));
-            }}
-            onArchive={handleArchive}
-          />
-        )}
 
         {grouped.archived.length > 0 && (
           <Collapsible open={archivedOpen} onOpenChange={setArchivedOpen} className="mt-2">
@@ -973,6 +1066,11 @@ function ChatRow({
               {title}
             </span>
             <span className="flex shrink-0 items-center gap-1 group-hover:hidden">
+              {chat.room && chat.bindings && chat.bindings.length > 0 && (
+                <span className="rounded bg-muted px-1 py-0.5 font-mono text-[9px] text-muted-foreground">
+                  {chat.bindings.length}gw
+                </span>
+              )}
               {chat.room && chat.reply_mode === "mention" && (
                 <AtSign className="size-3 text-muted-foreground" />
               )}

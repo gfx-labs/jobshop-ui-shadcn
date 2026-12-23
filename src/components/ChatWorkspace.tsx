@@ -3,8 +3,10 @@ import {
   AtSign,
   Bell,
   Check,
+  CheckCircle2,
   ChevronRight,
   Copy,
+  ExternalLink,
   FileText,
   GitBranch,
   Hash,
@@ -14,7 +16,9 @@ import {
   MessageSquarePlus,
   MoreHorizontal,
   Pencil,
-  Sparkles,
+  Plus,
+  Radio,
+  SlidersHorizontal,
   Trash2,
   Workflow,
 } from "lucide-react";
@@ -33,13 +37,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDeskLive } from "@/hooks/useDeskLive";
 import { useSessionFrames } from "@/hooks/useSessionFrames";
 import { encodeAttachments, revokeAttachments, type ComposerAttachment } from "@/lib/attachments";
 import { deskClient, type AttentionItem, type ChatSession } from "@/lib/client";
 import { runSummary } from "@/lib/runs";
 import { sessionActivity, turnPhase, type PendingMessage } from "@/lib/session";
-import { formatRelativeTime } from "@/lib/utils";
+import { cn, formatRelativeTime } from "@/lib/utils";
 
 interface ChatWorkspaceProps {
   activeChat: ChatSession | null;
@@ -47,6 +52,7 @@ interface ChatWorkspaceProps {
   draftRefs: string[];
   onDraftRefsChange: (refs: string[]) => void;
   onSelectChat: (chat: ChatSession) => void;
+  onOpenCreateRoom?: () => void;
   onOpenAttentionItem: (item: AttentionItem) => Promise<void>;
   onOpenAttentionQueue: () => void;
   onOpenWork: () => void;
@@ -61,6 +67,7 @@ export function ChatWorkspace({
   draftRefs,
   onDraftRefsChange,
   onSelectChat,
+  onOpenCreateRoom,
   onOpenAttentionItem,
   onOpenAttentionQueue,
   onOpenWork,
@@ -68,8 +75,18 @@ export function ChatWorkspace({
   onWatchSession,
   onOpenMobileSidebar,
 }: ChatWorkspaceProps) {
-  const { whoami, writable, admin, chatPool, chatPools, chats, attention, runs, refresh } =
-    useDeskLive();
+  const {
+    whoami,
+    writable,
+    admin,
+    chatPool,
+    chatPools,
+    chats,
+    attention,
+    runs,
+    connection: liveConnection,
+    refresh,
+  } = useDeskLive();
 
   const sessionId = activeChat?.id ?? watchedSessionId;
   const { frames, connection, error: streamError, prepend } = useSessionFrames(sessionId);
@@ -117,6 +134,31 @@ export function ChatWorkspace({
         ? (chats.find((c) => c.id === activeChat.parent_session) ?? null)
         : null,
     [chats, activeChat],
+  );
+  const { openRooms, threadsByRoom, workingChatsCount } = useMemo(() => {
+    const rooms: ChatSession[] = [];
+    const byRoom = new Map<string, ChatSession[]>();
+    let working = 0;
+    for (const c of chats) {
+      if (c.state === "archived") continue;
+      if (c.state === "working") working++;
+      if (c.room) rooms.push(c);
+      else if (c.parent_session) {
+        const list = byRoom.get(c.parent_session) || [];
+        list.push(c);
+        byRoom.set(c.parent_session, list);
+      }
+    }
+    const byRecent = (a: ChatSession, b: ChatSession) =>
+      (b.updated || "").localeCompare(a.updated || "") ||
+      (a.title || "").localeCompare(b.title || "");
+    rooms.sort(byRecent);
+    for (const list of byRoom.values()) list.sort(byRecent);
+    return { openRooms: rooms, threadsByRoom: byRoom, workingChatsCount: working };
+  }, [chats]);
+  const isEscalationChat = !!(
+    activeChat &&
+    (activeChat.key.startsWith("escalation:") || activeChat.key.startsWith("attention:"))
   );
 
   // Reset composer transient state when switching sessions.
@@ -321,6 +363,26 @@ export function ChatWorkspace({
     }
   }
 
+  async function handleResolve() {
+    if (!activeChat) return;
+    if (
+      !window.confirm(
+        `Resolve escalation ${activeChat.title || activeChat.id} and close this chat?`,
+      )
+    ) {
+      return;
+    }
+    setManaging(true);
+    try {
+      await deskClient.manageChat({ action: "resolve", id: activeChat.id });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setManaging(false);
+    }
+  }
+
   async function handleToggleReplyMode() {
     if (!activeChat?.room || !writable) return;
     const next = activeChat.reply_mode === "mention" ? "always" : "mention";
@@ -398,11 +460,12 @@ export function ChatWorkspace({
     else onInspectTicket(id);
   }
 
-  // Welcome / New Chat Screen
+  // Room-first Overview & Quick-Chat Hub
   if (!sessionId) {
+    const workingRooms = openRooms.filter((r) => r.state === "working").length;
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <header className="flex h-13 shrink-0 items-center justify-between border-b border-border px-4">
+        <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
           <div className="flex items-center gap-2">
             <Button
               variant="ghost"
@@ -413,59 +476,141 @@ export function ChatWorkspace({
             >
               <Menu className="size-4" />
             </Button>
-            <span className="text-sm font-medium">New chat</span>
-            {chatPools.length > 1 ? (
-              <select
-                aria-label="Chat pool"
-                value={selectedNewPool}
-                onChange={(e) => setNewChatPool(e.target.value)}
-                className="h-6 rounded-md border border-border bg-transparent px-2 font-mono text-[11px] text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                {chatPools.map((pool) => (
-                  <option key={pool} value={pool}>
-                    {pool}
-                  </option>
-                ))}
-              </select>
-            ) : selectedNewPool ? (
-              <Badge variant="outline" className="font-mono text-[11px] text-muted-foreground">
-                {selectedNewPool}
-              </Badge>
-            ) : null}
+            <h1 className="text-sm font-semibold tracking-tight">Overview</h1>
+            <span className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex">
+              <span
+                className={cn(
+                  "size-1.5 rounded-full",
+                  liveConnection === "connected"
+                    ? "bg-emerald-500"
+                    : liveConnection === "error"
+                      ? "bg-destructive"
+                      : "animate-pulse bg-amber-500",
+                )}
+              />
+              {liveConnection === "connected" ? "Live" : "Reconnecting"}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {admin && onOpenCreateRoom && (
+              <Button variant="outline" size="xs" onClick={onOpenCreateRoom} className="gap-1">
+                <Plus className="size-3.5" />
+                New room
+              </Button>
+            )}
           </div>
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col justify-between overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6 px-4 py-8 sm:px-6">
-            <div className="space-y-2 text-center">
-              <div className="mx-auto flex size-10 items-center justify-center rounded-xl border border-border bg-card shadow-xs">
-                <Sparkles className="size-5 text-foreground" />
+          <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 px-4 py-6 sm:px-6">
+            {/* Live Overview Status Cards */}
+            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+              <button
+                type="button"
+                onClick={onOpenAttentionQueue}
+                className={cn(
+                  "flex flex-col gap-1 rounded-xl border bg-card p-3.5 text-left transition-colors hover:bg-accent/50",
+                  attention.length > 0 ? "border-amber-500/40" : "border-border",
+                )}
+              >
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Escalations</span>
+                  <Bell className={cn("size-3.5", attention.length > 0 && "text-amber-500")} />
+                </div>
+                <div
+                  className={cn(
+                    "font-mono text-2xl font-semibold tracking-tight",
+                    attention.length > 0 && "text-amber-600 dark:text-amber-400",
+                  )}
+                >
+                  {attention.length}
+                </div>
+                <div className="truncate text-[11px] text-muted-foreground">
+                  {attention.length > 0 ? "Waiting on review" : "All clear"}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (openRooms[0]) onSelectChat(openRooms[0]);
+                  else if (admin && onOpenCreateRoom) onOpenCreateRoom();
+                }}
+                className="flex flex-col gap-1 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:bg-accent/50"
+              >
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Rooms</span>
+                  <Hash className="size-3.5" />
+                </div>
+                <div className="font-mono text-2xl font-semibold tracking-tight">
+                  {openRooms.length}
+                </div>
+                <div className="truncate text-[11px] text-muted-foreground">
+                  {workingRooms > 0
+                    ? `${workingRooms} active now`
+                    : openRooms.length > 0
+                      ? "Jump into latest room"
+                      : "Create a room"}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenWork}
+                className="flex flex-col gap-1 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:bg-accent/50"
+              >
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>In flight</span>
+                  <Workflow className="size-3.5" />
+                </div>
+                <div className="font-mono text-2xl font-semibold tracking-tight">{runs.length}</div>
+                <div className="truncate text-[11px] text-muted-foreground">
+                  {runs.length > 0 ? "Active workflow runs" : "No runs in flight"}
+                </div>
+              </button>
+
+              <div className="flex flex-col gap-1 rounded-xl border border-border bg-card p-3.5 text-left">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>System</span>
+                  <Radio
+                    className={cn(
+                      "size-3.5",
+                      liveConnection === "connected" ? "text-emerald-500" : "text-amber-500",
+                    )}
+                  />
+                </div>
+                <div className="font-mono text-2xl font-semibold tracking-tight">
+                  {liveConnection === "connected" ? "OK" : "Sync"}
+                </div>
+                <div className="truncate text-[11px] text-muted-foreground">
+                  {workingChatsCount > 0
+                    ? `${workingChatsCount} agent${workingChatsCount === 1 ? "" : "s"} working`
+                    : "All agents idle"}
+                </div>
               </div>
-              <h1 className="text-xl font-semibold tracking-tight">What are we working on?</h1>
-              <p className="text-sm text-muted-foreground">
-                Start a named chat, respond to waiting attention items, or inspect active runs.
-              </p>
             </div>
 
+            {/* Needs Attention (shown first when active) */}
             {attention.length > 0 && (
-              <div className="space-y-2">
+              <section className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     <Bell className="size-3.5 text-amber-500" />
                     Needs attention ({attention.length})
-                  </span>
+                  </h2>
                   <Button variant="link" size="xs" onClick={onOpenAttentionQueue}>
-                    View all
+                    Open queue
                   </Button>
                 </div>
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="grid gap-2.5 sm:grid-cols-2">
                   {attention.slice(0, 4).map((item) => (
                     <Card
                       key={`${item.kind}:${item.id || item.title}`}
-                      className="cursor-pointer transition-colors hover:bg-accent/50"
+                      className="cursor-pointer border-amber-500/30 transition-colors hover:bg-accent/50"
                       onClick={() => void onOpenAttentionItem(item)}
                     >
-                      <CardHeader className="p-3">
+                      <CardHeader className="p-3.5">
                         <div className="flex items-center justify-between gap-2">
                           <Badge variant="warning" className="text-[10px]">
                             {item.kind}
@@ -486,21 +631,121 @@ export function ChatWorkspace({
                     </Card>
                   ))}
                 </div>
-              </div>
+              </section>
             )}
 
+            {/* Rooms (primary entry point) */}
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  <Hash className="size-3.5" />
+                  Rooms ({openRooms.length})
+                </h2>
+                {admin && onOpenCreateRoom && (
+                  <Button variant="ghost" size="xs" onClick={onOpenCreateRoom} className="gap-1">
+                    <Plus className="size-3" />
+                    Create room
+                  </Button>
+                )}
+              </div>
+              {openRooms.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 px-4 py-8 text-center">
+                  <Hash className="size-5 text-muted-foreground/70" />
+                  <div className="text-sm font-medium">No chat rooms yet</div>
+                  <p className="max-w-sm text-xs text-muted-foreground">
+                    Rooms are persistent channels for chatting with your agent pools, forking
+                    threads, and connecting external gateways.
+                  </p>
+                  {admin && onOpenCreateRoom && (
+                    <Button variant="outline" size="xs" onClick={onOpenCreateRoom} className="mt-1">
+                      <Plus className="size-3.5" />
+                      New room
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  {openRooms.map((room) => {
+                    const threads = threadsByRoom.get(room.id) || [];
+                    return (
+                      <div
+                        key={room.id}
+                        className="flex flex-col justify-between gap-2.5 rounded-xl border border-border bg-card p-3.5 transition-colors hover:border-ring/50 hover:bg-accent/30"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onSelectChat(room)}
+                          className="flex w-full cursor-pointer flex-col gap-1.5 text-left"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold tracking-tight">
+                              <Hash className="size-3.5 shrink-0 text-muted-foreground" />
+                              <span className="truncate">{room.title || room.id}</span>
+                              {room.state === "working" && (
+                                <span
+                                  className="size-2 shrink-0 animate-pulse rounded-full bg-emerald-500"
+                                  title="Working"
+                                />
+                              )}
+                            </span>
+                            {room.updated && (
+                              <span className="shrink-0 text-[11px] text-muted-foreground">
+                                {formatRelativeTime(room.updated)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                            {room.pool && (
+                              <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                                @{room.pool}
+                              </span>
+                            )}
+                            <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[10px]">
+                              {room.reply_mode === "mention" ? "@mention" : "always reply"}
+                            </span>
+                            {room.bindings && room.bindings.length > 0 && (
+                              <span className="inline-flex items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[10px]">
+                                <Link2 className="size-2.5" />
+                                {room.bindings.map((b) => b.gateway).join(", ")}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                        {threads.length > 0 && (
+                          <div className="flex flex-wrap gap-1 border-t border-border/60 pt-2">
+                            {threads.slice(0, 3).map((thread) => (
+                              <button
+                                key={thread.id}
+                                type="button"
+                                onClick={() => onSelectChat(thread)}
+                                className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md bg-muted/60 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                              >
+                                <GitBranch className="size-2.5 shrink-0" />
+                                <span className="truncate">{thread.title || "Thread"}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Active Runs */}
             {runs.length > 0 && (
-              <div className="space-y-2">
+              <section className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     <Workflow className="size-3.5" />
                     Active runs ({runs.length})
-                  </span>
+                  </h2>
                   <Button variant="link" size="xs" onClick={onOpenWork}>
                     Browse work
                   </Button>
                 </div>
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="grid gap-2.5 sm:grid-cols-2">
                   {runs.slice(0, 4).map((runResult) => {
                     const run = runSummary(runResult);
                     return (
@@ -509,7 +754,7 @@ export function ChatWorkspace({
                         className="cursor-pointer transition-colors hover:bg-accent/50"
                         onClick={() => onInspectTicket(run.id)}
                       >
-                        <CardHeader className="p-3">
+                        <CardHeader className="p-3.5">
                           <div className="flex items-center justify-between gap-2">
                             <Badge variant="outline" className="font-mono text-[10px]">
                               {run.project}
@@ -534,20 +779,40 @@ export function ChatWorkspace({
                     );
                   })}
                 </div>
-              </div>
+              </section>
             )}
           </div>
 
-          <div className="w-full">
+          <div className="w-full border-t border-border/60 bg-background/80 pt-2">
             {writable && (
-              <div className="mx-auto flex w-full max-w-3xl items-center gap-2 px-4 sm:px-6">
-                <MessageSquarePlus className="size-3.5 text-muted-foreground" />
-                <Input
-                  value={newChatName}
-                  onChange={(e) => setNewChatName(e.target.value)}
-                  placeholder="Optional chat title…"
-                  className="h-7 max-w-xs border-none bg-transparent px-1 text-xs shadow-none focus-visible:ring-0"
-                />
+              <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-2 px-4 sm:px-6">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <MessageSquarePlus className="size-3.5 shrink-0 text-muted-foreground" />
+                  <Input
+                    value={newChatName}
+                    onChange={(e) => setNewChatName(e.target.value)}
+                    placeholder="Start a direct chat (optional title)…"
+                    className="h-7 max-w-xs border-none bg-transparent px-1 text-xs shadow-none focus-visible:ring-0"
+                  />
+                </div>
+                {chatPools.length > 1 ? (
+                  <select
+                    aria-label="Chat pool"
+                    value={selectedNewPool}
+                    onChange={(e) => setNewChatPool(e.target.value)}
+                    className="h-6 rounded-md border border-border bg-transparent px-2 font-mono text-[11px] text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    {chatPools.map((pool) => (
+                      <option key={pool} value={pool}>
+                        @{pool}
+                      </option>
+                    ))}
+                  </select>
+                ) : selectedNewPool ? (
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    @{selectedNewPool}
+                  </span>
+                ) : null}
               </div>
             )}
             <ChatComposer
@@ -561,8 +826,8 @@ export function ChatWorkspace({
               working={false}
               sending={sending}
               disabled={!writable}
-              disabledReason="Your role is read-only (viewer). Select an existing chat or run to inspect."
-              placeholder="Start a new chat with Jobshop…"
+              disabledReason="Your role is read-only (viewer). Select a room or run to inspect."
+              placeholder="Message Jobshop to start a direct chat…"
               error={error}
               onError={setError}
               onSend={handleSend}
@@ -574,14 +839,16 @@ export function ChatWorkspace({
     );
   }
 
-  // Active Chat or Watched Session View
+  // Active Chat Room or Watched Session View
   const title = activeChat?.title || watchedSessionId || "Session";
+  const showStateBadge =
+    isReadOnlyWatch || activity === "working" || isArchived || connection === "reconnecting";
   const stateBadgeVariant =
     activity === "working"
       ? "info"
       : isArchived
         ? "outline"
-        : activeChat?.state === "suspended"
+        : connection === "reconnecting"
           ? "warning"
           : "secondary";
 
@@ -617,94 +884,135 @@ export function ChatWorkspace({
           )}
           <h2 className="truncate text-sm font-semibold tracking-tight">{title}</h2>
           {activeChat?.pool && (
-            <Badge
-              variant="outline"
-              className="hidden font-mono text-[10px] text-muted-foreground sm:inline-flex"
-            >
-              {activeChat.pool}
-            </Badge>
+            <span className="hidden rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground sm:inline-flex">
+              @{activeChat.pool}
+            </span>
           )}
-          <Badge variant={stateBadgeVariant} className="gap-1 text-[11px]">
-            {activity === "working" && (
-              <span className="size-1.5 animate-pulse rounded-full bg-current" />
-            )}
-            {isReadOnlyWatch ? "session" : activity}
-          </Badge>
-          {activeChat?.room && (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={!admin || managing}
-                onClick={() => void handleToggleReplyMode()}
-                className="hidden h-5.5 gap-1 px-2 text-[11px] sm:inline-flex"
-                title={
-                  admin
-                    ? "Toggle room agent reply mode (Always vs @Mention only)"
-                    : "Room reply mode (admin only)"
-                }
-              >
-                {activeChat.reply_mode === "mention" ? (
-                  <>
-                    <AtSign className="size-3" />
-                    Mention only
-                  </>
-                ) : (
-                  <>
-                    <MessageSquare className="size-3" />
-                    Always reply
-                  </>
-                )}
-              </Button>
-              {admin && (
-                <Button
-                  type="button"
-                  variant={activeChat.prompt ? "secondary" : "outline"}
-                  size="xs"
-                  disabled={managing}
-                  onClick={() => {
-                    setPromptValue(activeChat.prompt || "");
-                    setPromptOpen(true);
-                  }}
-                  className="hidden h-5.5 gap-1 px-2 text-[11px] sm:inline-flex"
-                  title={activeChat.prompt ? "Edit room prompt" : "Set room-specific prompt"}
-                >
-                  <FileText className="size-3" />
-                  {activeChat.prompt ? "Prompt *" : "Prompt"}
-                </Button>
+          {showStateBadge && (
+            <Badge variant={stateBadgeVariant} className="gap-1 text-[11px]">
+              {activity === "working" && (
+                <span className="size-1.5 animate-pulse rounded-full bg-current" />
               )}
-              <Button
-                type="button"
-                variant={activeChat.bindings?.length ? "secondary" : "outline"}
-                size="xs"
-                onClick={() => {
-                  setBindError("");
-                  setGatewaysOpen(true);
-                }}
-                className="hidden h-5.5 gap-1 px-2 text-[11px] sm:inline-flex"
-                title="Manage connected external gateways for this room"
-              >
-                <Link2 className="size-3" />
-                {activeChat.bindings?.length
-                  ? `${activeChat.bindings.length} ${activeChat.bindings.length === 1 ? "gateway" : "gateways"}`
-                  : "Gateways"}
-              </Button>
-            </>
+              {isReadOnlyWatch
+                ? "session"
+                : connection === "reconnecting"
+                  ? "reconnecting"
+                  : isArchived
+                    ? "archived"
+                    : activity}
+            </Badge>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => void handleCopyId()}
-            className="hidden font-mono text-[11px] text-muted-foreground sm:inline-flex"
-            title="Copy session ID"
-          >
-            {copiedId ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
-            {sessionId}
-          </Button>
+        <div className="flex shrink-0 items-center gap-1">
+          {activeChat?.room && activeChat.bindings && activeChat.bindings.length > 0 && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    setBindError("");
+                    setGatewaysOpen(true);
+                  }}
+                  className="h-7 gap-1 px-2 font-mono text-[11px] text-muted-foreground"
+                >
+                  <Link2 className="size-3.5" />
+                  {activeChat.bindings.length}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                Connected gateways: {activeChat.bindings.map((b) => b.gateway).join(", ")}
+              </TooltipContent>
+            </Tooltip>
+          )}
+
+          {isEscalationChat && writable && !isArchived && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              disabled={managing}
+              onClick={() => void handleResolve()}
+              className="h-7 gap-1 px-2.5 text-xs"
+            >
+              <CheckCircle2 className="size-3.5" />
+              Resolve
+            </Button>
+          )}
+
+          {activeChat?.room && (
+            <DropdownMenu>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Room settings"
+                      disabled={managing}
+                    >
+                      <SlidersHorizontal className="size-4 text-muted-foreground" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Room settings</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuItem
+                  disabled={!admin || managing || isArchived}
+                  onSelect={() => void handleToggleReplyMode()}
+                  className="justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    {activeChat.reply_mode === "mention" ? (
+                      <AtSign className="size-3.5" />
+                    ) : (
+                      <MessageSquare className="size-3.5" />
+                    )}
+                    Reply mode
+                  </span>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {activeChat.reply_mode === "mention" ? "@mention" : "always"}
+                  </span>
+                </DropdownMenuItem>
+                {admin && (
+                  <DropdownMenuItem
+                    disabled={managing || isArchived}
+                    onSelect={() => {
+                      setPromptValue(activeChat.prompt || "");
+                      setPromptOpen(true);
+                    }}
+                    className="justify-between"
+                  >
+                    <span className="flex items-center gap-2">
+                      <FileText className="size-3.5" />
+                      Room prompt
+                    </span>
+                    <span className="text-[11px] text-muted-foreground">
+                      {activeChat.prompt ? "set" : "none"}
+                    </span>
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setBindError("");
+                    setGatewaysOpen(true);
+                  }}
+                  className="justify-between"
+                >
+                  <span className="flex items-center gap-2">
+                    <Link2 className="size-3.5" />
+                    Gateways
+                  </span>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {activeChat.bindings?.length || 0}
+                  </span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
 
           {activeChat && (
             <DropdownMenu>
@@ -715,17 +1023,41 @@ export function ChatWorkspace({
                   aria-label="Chat actions"
                   disabled={managing}
                 >
-                  <MoreHorizontal className="size-4" />
+                  <MoreHorizontal className="size-4 text-muted-foreground" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuItem
+                  onSelect={() => void handleCopyId()}
+                  className="justify-between gap-3"
+                >
+                  <span className="flex items-center gap-2">
+                    {copiedId ? (
+                      <Check className="size-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="size-3.5" />
+                    )}
+                    Copy session ID
+                  </span>
+                  <span className="max-w-[90px] truncate font-mono text-[10px] text-muted-foreground">
+                    {sessionId}
+                  </span>
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => onInspectTicket(activeChat.id)}>
                   <Workflow className="size-3.5" />
                   Inspect session ticket
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void handleCopyId()}>
-                  <Copy className="size-3.5" />
-                  Copy session ID
+                <DropdownMenuItem
+                  onSelect={() =>
+                    window.open(
+                      deskClient.url(`api/session/${encodeURIComponent(activeChat.id)}/journal`),
+                      "_blank",
+                      "noopener",
+                    )
+                  }
+                >
+                  <ExternalLink className="size-3.5" />
+                  Open raw journal
                 </DropdownMenuItem>
                 {(activeChat.room ? admin : writable) && !isArchived && (
                   <>
@@ -759,6 +1091,7 @@ export function ChatWorkspace({
         connection={connection}
         streamError={streamError}
         currentUser={whoami?.user}
+        agentName={activeChat?.pool || "agent"}
         threads={childThreads}
         onOlder={prepend}
         onJobshopLink={handleJobshopLink}
