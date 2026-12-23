@@ -42,6 +42,7 @@ import { useDeskLive } from "@/hooks/useDeskLive";
 import { useSessionFrames } from "@/hooks/useSessionFrames";
 import { encodeAttachments, revokeAttachments, type ComposerAttachment } from "@/lib/attachments";
 import { deskClient, type AttentionItem, type ChatSession } from "@/lib/client";
+import type { JobshopLinkKind } from "@/lib/jobshopLinks";
 import { runSummary } from "@/lib/runs";
 import { sessionActivity, turnPhase, type PendingMessage } from "@/lib/session";
 import { cn, formatRelativeTime } from "@/lib/utils";
@@ -57,7 +58,7 @@ interface ChatWorkspaceProps {
   onOpenAttentionQueue: () => void;
   onOpenWork: () => void;
   onInspectTicket: (id: string) => void;
-  onWatchSession: (id: string) => void;
+  onJobshopLink: (kind: JobshopLinkKind, id: string) => void;
   onOpenMobileSidebar: () => void;
 }
 
@@ -72,7 +73,7 @@ export function ChatWorkspace({
   onOpenAttentionQueue,
   onOpenWork,
   onInspectTicket,
-  onWatchSession,
+  onJobshopLink,
   onOpenMobileSidebar,
 }: ChatWorkspaceProps) {
   const {
@@ -455,9 +456,8 @@ export function ChatWorkspace({
     }
   }
 
-  function handleJobshopLink(kind: "ticket" | "session", id: string) {
-    if (kind === "session") onWatchSession(id);
-    else onInspectTicket(id);
+  function handleJobshopLink(kind: JobshopLinkKind, id: string) {
+    onJobshopLink(kind, id);
   }
 
   // Room-first Overview & Quick-Chat Hub

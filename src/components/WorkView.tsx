@@ -10,6 +10,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { InlineText } from "@/components/InlineText";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,15 +18,17 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDeskLive } from "@/hooks/useDeskLive";
 import { deskClient, type Ticket } from "@/lib/client";
+import type { JobshopLinkKind } from "@/lib/jobshopLinks";
 import { runSummary, stepLabel } from "@/lib/runs";
 import { formatRelativeTime } from "@/lib/utils";
 
 interface WorkViewProps {
   onInspectTicket: (id: string) => void;
+  onJobshopLink: (kind: JobshopLinkKind, id: string) => void;
   onOpenMobileSidebar: () => void;
 }
 
-export function WorkView({ onInspectTicket, onOpenMobileSidebar }: WorkViewProps) {
+export function WorkView({ onInspectTicket, onJobshopLink, onOpenMobileSidebar }: WorkViewProps) {
   const { runs, runsTruncated, refresh } = useDeskLive();
   const [tab, setTab] = useState<"runs" | "tickets">("runs");
   const [query, setQuery] = useState("");
@@ -189,7 +192,9 @@ export function WorkView({ onInspectTicket, onOpenMobileSidebar }: WorkViewProps
                           {info.state}
                         </Badge>
                       </div>
-                      <CardTitle className="text-sm">{info.title}</CardTitle>
+                      <CardTitle className="text-sm">
+                        <InlineText text={info.title} onJobshopLink={onJobshopLink} />
+                      </CardTitle>
                     </CardHeader>
                     {result.steps && result.steps.length > 0 && (
                       <CardContent className="pt-0">
@@ -250,7 +255,7 @@ export function WorkView({ onInspectTicket, onOpenMobileSidebar }: WorkViewProps
                     >
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-sm font-medium text-foreground">
-                          {t.title}
+                          <InlineText text={t.title} onJobshopLink={onJobshopLink} />
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
                           <span>{t.id}</span>

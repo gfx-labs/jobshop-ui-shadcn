@@ -140,6 +140,10 @@
 .desk-prose a {
   @apply font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-4 hover:decoration-foreground;
 }
+.desk-prose a[data-jobshop-kind],
+.jobshop-link {
+  @apply inline-flex items-baseline rounded bg-primary/10 px-1 py-0.25 font-medium text-primary no-underline transition-colors hover:bg-primary/20 hover:underline underline-offset-4;
+}
 .desk-prose code:not(pre code) {
   @apply rounded bg-muted px-1.5 py-0.5 font-mono text-[0.82em];
 }

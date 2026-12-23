@@ -9,6 +9,7 @@ import {
   Send,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { InlineText } from "@/components/InlineText";
 import { Markdown } from "@/components/Markdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,17 +17,20 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { useDeskLive } from "@/hooks/useDeskLive";
 import { deskClient, type AttentionItem } from "@/lib/client";
+import type { JobshopLinkKind } from "@/lib/jobshopLinks";
 import { formatRelativeTime } from "@/lib/utils";
 
 interface AttentionViewProps {
   onOpenChat: (item: AttentionItem) => Promise<void>;
   onInspectTicket: (id: string) => void;
+  onJobshopLink: (kind: JobshopLinkKind, id: string) => void;
   onOpenMobileSidebar: () => void;
 }
 
 export function AttentionView({
   onOpenChat,
   onInspectTicket,
+  onJobshopLink,
   onOpenMobileSidebar,
 }: AttentionViewProps) {
   const { attention, writable, refresh } = useDeskLive();
@@ -174,19 +178,20 @@ export function AttentionView({
                       )}
                     </div>
 
-                    <CardTitle className="text-sm">{item.title}</CardTitle>
-                    {item.summary && <CardDescription>{item.summary}</CardDescription>}
+                    <CardTitle className="text-sm">
+                      <InlineText text={item.title} onJobshopLink={onJobshopLink} />
+                    </CardTitle>
+                    {item.summary && (
+                      <CardDescription>
+                        <InlineText text={item.summary} onJobshopLink={onJobshopLink} />
+                      </CardDescription>
+                    )}
                   </CardHeader>
 
                   <CardContent className="space-y-3">
                     {item.context && (
                       <div className="rounded-lg border border-border bg-muted/35 p-3">
-                        <Markdown
-                          content={item.context}
-                          onJobshopLink={(kind, id) => {
-                            if (kind === "ticket") onInspectTicket(id);
-                          }}
-                        />
+                        <Markdown content={item.context} onJobshopLink={onJobshopLink} />
                       </div>
                     )}
 

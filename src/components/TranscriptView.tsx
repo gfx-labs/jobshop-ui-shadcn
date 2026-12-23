@@ -16,11 +16,13 @@ import {
   XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { InlineText } from "@/components/InlineText";
 import { Markdown } from "@/components/Markdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { deskClient, type ChatSession, type SessionEvent } from "@/lib/client";
+import type { JobshopLinkKind } from "@/lib/jobshopLinks";
 import {
   buildTranscriptRows,
   isShownFrame,
@@ -54,7 +56,7 @@ interface TranscriptViewProps {
   agentName?: string;
   threads?: ChatSession[];
   onOlder: (older: SessionEvent[]) => void;
-  onJobshopLink?: (kind: "ticket" | "session", id: string) => void;
+  onJobshopLink?: (kind: JobshopLinkKind, id: string) => void;
   onOpenThread?: (thread: ChatSession) => void;
   onForkThread?: (anchor: ThreadAnchor) => void;
 }
@@ -268,7 +270,7 @@ function TranscriptRowItem({
   currentUser?: string;
   agentName: string;
   threads: ChatSession[];
-  onJobshopLink?: (kind: "ticket" | "session", id: string) => void;
+  onJobshopLink?: (kind: JobshopLinkKind, id: string) => void;
   onOpenThread?: (thread: ChatSession) => void;
   onForkThread?: (anchor: ThreadAnchor) => void;
 }) {
@@ -361,7 +363,9 @@ function TranscriptRowItem({
                   (isNote ? (
                     <Markdown content={msg.text} onJobshopLink={onJobshopLink} />
                   ) : (
-                    <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                    <p className="whitespace-pre-wrap break-words">
+                      <InlineText text={msg.text} onJobshopLink={onJobshopLink} />
+                    </p>
                   ))}
               </div>
               <ThreadRowBar

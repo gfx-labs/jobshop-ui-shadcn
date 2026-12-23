@@ -8,6 +8,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { InlineText } from "@/components/InlineText";
 import { Markdown } from "@/components/Markdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ import { Separator } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/card";
 import { useDeskLive } from "@/hooks/useDeskLive";
 import { deskClient, type TicketViewResponse } from "@/lib/client";
+import type { JobshopLinkKind } from "@/lib/jobshopLinks";
 import { runSummary, stepLabel } from "@/lib/runs";
 import { holderSession } from "@/lib/session";
 import { formatRelativeTime } from "@/lib/utils";
@@ -27,6 +29,7 @@ interface TicketSheetProps {
   onDiscussInNewChat: (id: string, title: string) => void;
   onWatchSession: (sessionId: string) => void;
   onInspectTicket: (id: string) => void;
+  onJobshopLink: (kind: JobshopLinkKind, id: string) => void;
 }
 
 export function TicketSheet({
@@ -36,6 +39,7 @@ export function TicketSheet({
   onDiscussInNewChat,
   onWatchSession,
   onInspectTicket,
+  onJobshopLink,
 }: TicketSheetProps) {
   const { writable } = useDeskLive();
   const [data, setData] = useState<TicketViewResponse | null>(null);
@@ -73,6 +77,13 @@ export function TicketSheet({
   const runInfo = run ? runSummary(run) : null;
   const liveSession = holderSession(ticket?.holder);
 
+  function handleSheetJobshopLink(kind: JobshopLinkKind, id: string) {
+    onJobshopLink(kind, id);
+    if (kind === "session" || kind === "room") {
+      onClose();
+    }
+  }
+
   return (
     <Dialog open={!!ticketId} onOpenChange={(open) => !open && onClose()}>
       <SheetContent side="right" className="overflow-hidden p-0">
@@ -98,7 +109,12 @@ export function TicketSheet({
               </Badge>
             )}
           </div>
-          <DialogTitle className="mt-2 text-base">{ticket?.title || ticketId}</DialogTitle>
+          <DialogTitle className="mt-2 text-base">
+            <InlineText
+              text={ticket?.title || ticketId || ""}
+              onJobshopLink={handleSheetJobshopLink}
+            />
+          </DialogTitle>
           <DialogDescription className="mt-0.5 font-mono text-xs">
             {ticket?.id || ticketId}
             {ticket?.updated_at && ` · updated ${formatRelativeTime(ticket.updated_at)}`}
@@ -194,17 +210,7 @@ export function TicketSheet({
                 <div className="space-y-1.5">
                   <div className="text-xs font-medium text-muted-foreground">Description</div>
                   <div className="rounded-lg border border-border bg-muted/25 p-3">
-                    <Markdown
-                      content={ticket.body}
-                      onJobshopLink={(kind, id) => {
-                        if (kind === "session") {
-                          onWatchSession(id);
-                          onClose();
-                        } else {
-                          onInspectTicket(id);
-                        }
-                      }}
-                    />
+                    <Markdown content={ticket.body} onJobshopLink={handleSheetJobshopLink} />
                   </div>
                 </div>
               )}
@@ -296,17 +302,7 @@ export function TicketSheet({
                           <span className="font-medium text-foreground">{cm.author}</span>
                           <span>{formatRelativeTime(cm.created_at)}</span>
                         </div>
-                        <Markdown
-                          content={cm.body}
-                          onJobshopLink={(kind, id) => {
-                            if (kind === "session") {
-                              onWatchSession(id);
-                              onClose();
-                            } else {
-                              onInspectTicket(id);
-                            }
-                          }}
-                        />
+                        <Markdown content={cm.body} onJobshopLink={handleSheetJobshopLink} />
                       </div>
                     ))}
                   </div>
