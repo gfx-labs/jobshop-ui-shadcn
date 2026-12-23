@@ -290,13 +290,19 @@ export function ChatComposer({
               <PopoverTrigger asChild>
                 <Button
                   type="button"
-                  variant="ghost"
-                  size="sm"
+                  variant={refs.length > 0 ? "secondary" : "ghost"}
+                  size="icon-sm"
                   disabled={disabled || sending}
-                  className="h-7 gap-1 px-2 text-xs text-muted-foreground"
+                  className="relative"
+                  title="Attach run or ticket context"
+                  aria-label="Attach run or ticket context"
                 >
-                  <GitBranch className="size-3.5" />
-                  Context
+                  <GitBranch className="size-4 text-muted-foreground" />
+                  {refs.length > 0 && (
+                    <span className="absolute -right-0.5 -top-0.5 flex size-3.5 items-center justify-center rounded-full bg-primary text-[9px] font-bold text-primary-foreground">
+                      {refs.length}
+                    </span>
+                  )}
                 </Button>
               </PopoverTrigger>
               <PopoverContent align="start" className="w-80 p-2">
